@@ -13,7 +13,22 @@ export const dynamic = "force-dynamic";
 const CHECK_TIMEOUT_MS = 2_000;
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  if (!(error instanceof Error)) {
+    return String(error);
+  }
+
+  const parts = [error.message.trim()];
+  const code = (error as { code?: unknown }).code;
+
+  if (typeof code === "string" || typeof code === "number") {
+    parts.push(`code=${code}`);
+  }
+
+  if (error.cause instanceof Error && error.cause.message) {
+    parts.push(error.cause.message);
+  }
+
+  return parts.filter(Boolean).join(" · ");
 }
 
 async function withTimeout<T>(task: Promise<T>, timeoutMs = CHECK_TIMEOUT_MS): Promise<T> {

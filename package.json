@@ -8,6 +8,7 @@
     "pnpm": ">=10"
   },
   "scripts": {
+    "postinstall": "pnpm db:generate",
     "dev": "pnpm --filter @pear/web dev",
     "build": "pnpm db:generate && pnpm -r --if-present build",
     "start": "pnpm --filter @pear/web start",
