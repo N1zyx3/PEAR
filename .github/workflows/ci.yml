@@ -89,17 +89,24 @@ jobs:
 
       - name: Start MinIO
         run: |
-          docker run -d --name pear-minio -p 9000:9000 \
-            -e MINIO_ROOT_USER=pear \
-            -e MINIO_ROOT_PASSWORD=pear-dev-secret \
-            minio/minio server /data
-          for attempt in $(seq 1 30); do
+          set -u
+          if ! docker run -d --name pear-minio -p 9000:9000 \
+              -e MINIO_ROOT_USER=pear \
+              -e MINIO_ROOT_PASSWORD=pear-dev-secret \
+              minio/minio server /data; then
+            echo "::warning::Docker image unavailable; falling back to the MinIO binary"
+            curl -fsSL https://dl.min.io/server/minio/release/linux-amd64/minio -o "$RUNNER_TEMP/minio"
+            chmod +x "$RUNNER_TEMP/minio"
+            MINIO_ROOT_USER=pear MINIO_ROOT_PASSWORD=pear-dev-secret \
+              "$RUNNER_TEMP/minio" server "$RUNNER_TEMP/minio-data" --address 127.0.0.1:9000 &
+          fi
+          for attempt in $(seq 1 60); do
             if curl -fsS http://localhost:9000/minio/health/live; then
               exit 0
             fi
             sleep 1
           done
-          docker logs pear-minio
+          docker logs pear-minio || true
           exit 1
 
       - name: Smoke test health endpoint
