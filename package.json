@@ -1,0 +1,35 @@
+{
+  "name": "pear",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@12.18.0",
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=10"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @pear/web dev",
+    "build": "pnpm db:generate && pnpm -r --if-present build",
+    "start": "pnpm --filter @pear/web start",
+    "lint": "eslint .",
+    "typecheck": "pnpm db:generate && pnpm -r --if-present typecheck",
+    "test": "pnpm -r --if-present test",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "db:generate": "pnpm --filter @pear/db generate",
+    "db:migrate": "pnpm --filter @pear/db migrate",
+    "db:migrate:deploy": "pnpm --filter @pear/db migrate:deploy",
+    "db:validate": "pnpm --filter @pear/db validate",
+    "db:studio": "pnpm --filter @pear/db studio",
+    "infra:up": "docker compose -f infra/compose.dev.yml up -d",
+    "infra:down": "docker compose -f infra/compose.dev.yml down"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "eslint": "^10.17.0",
+    "eslint-config-next": "16.5.1",
+    "prettier": "^3.10.2",
+    "typescript": "5.9.3",
+    "typescript-eslint": "^8.75.0"
+  }
+}

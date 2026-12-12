@@ -1,0 +1,10 @@
+node_modules
+.next
+out
+dist
+build
+coverage
+pnpm-lock.yaml
+packages/db/src/generated
+packages/db/prisma/migrations
+IMPLEMENTATION_PLAN.md

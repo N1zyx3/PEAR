@@ -1,0 +1,34 @@
+# dependencies
+node_modules/
+.pnpm-store/
+
+# builds
+.next/
+out/
+dist/
+build/
+*.tsbuildinfo
+
+# generated
+packages/db/src/generated/
+
+# tests
+coverage/
+playwright-report/
+test-results/
+
+# local environment
+.env
+.env.*
+!.env.example
+
+# tooling
+.vscode/
+.idea/
+*.log
+.DS_Store
+Thumbs.db
+
+# local media/backups
+media/
+backups/
