@@ -10,7 +10,6 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  NODE_ENV: test
   APP_URL: http://localhost:3000
   DATABASE_URL: postgresql://pear:pear@localhost:5432/pear
   REDIS_URL: redis://localhost:6379
@@ -102,7 +101,7 @@ jobs:
 
       - name: Smoke test health endpoint
         run: |
-          pnpm --filter @pear/web start &
+          pnpm --filter @pear/web start:standalone &
           for attempt in $(seq 1 30); do
             if curl -fsS http://localhost:3000/api/health > health.json; then
               break
