@@ -49,18 +49,6 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 20
-      minio:
-        image: minio/minio:latest
-        env:
-          MINIO_ROOT_USER: pear
-          MINIO_ROOT_PASSWORD: pear-dev-secret
-        ports:
-          - 9000:9000
-        options: >-
-          --health-cmd "curl -f http://localhost:9000/minio/health/live"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 20
 
     steps:
       - name: Checkout
@@ -98,6 +86,21 @@ jobs:
 
       - name: Build
         run: pnpm build
+
+      - name: Start MinIO
+        run: |
+          docker run -d --name pear-minio -p 9000:9000 \
+            -e MINIO_ROOT_USER=pear \
+            -e MINIO_ROOT_PASSWORD=pear-dev-secret \
+            minio/minio server /data
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://localhost:9000/minio/health/live; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs pear-minio
+          exit 1
 
       - name: Smoke test health endpoint
         run: |
