@@ -94,7 +94,7 @@ MinIO Console: [http://localhost:9001](http://localhost:9001) (`pear` / `pear-de
 - **Сообщения:** `Message` с rich `contentJson`, `contentText` для FTS, `clientId` для идемпотентности, `scheduledFor`; `Attachment`, `Reaction`, `Mention`, `ReadState`, `Notification`, `PushSubscription`, `Reminder`.
 - **Контент:** `Poll`/`PollOption`/`PollVote`, `SlideDeck`/`Slide`, `LinkPreview`, `AuditLog`.
 
-Особенности миграции [`0001_init`](./packages/db/prisma/migrations/0001_init/migration.sql):
+Особенности начальной миграции [`20261212000000_init`](./packages/db/prisma/migrations/20261212000000_init/migration.sql):
 
 - GIN-индекс `to_tsvector('russian', "contentText")` для полнотекстового поиска;
 - CHECK-ограничение на цель упоминания (`USER`, `ROLE`, `EVERYONE`/`HERE` — взаимоисключающие);
