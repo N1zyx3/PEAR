@@ -90,12 +90,18 @@ jobs:
       - name: Start MinIO
         run: |
           set -u
-          if ! docker run -d --name pear-minio -p 9000:9000 \
+          docker_error=""
+          if ! docker_error=$(docker run -d --name pear-minio -p 9000:9000 \
               -e MINIO_ROOT_USER=pear \
               -e MINIO_ROOT_PASSWORD=pear-dev-secret \
-              minio/minio server /data; then
+              minio/minio server /data 2>&1); then
+            echo "::warning::Docker run failed: $(echo "$docker_error" | tr '\n' ' ' | cut -c1-220)"
             echo "::warning::Docker image unavailable; falling back to the MinIO binary"
-            curl -fsSL https://dl.min.io/server/minio/release/linux-amd64/minio -o "$RUNNER_TEMP/minio"
+            curl_error=""
+            if ! curl_error=$(curl -fsSL https://dl.min.io/server/minio/release/linux-amd64/minio -o "$RUNNER_TEMP/minio" 2>&1); then
+              echo "::error::MinIO binary download failed: $(echo "$curl_error" | tr '\n' ' ' | cut -c1-220)"
+              exit 1
+            fi
             chmod +x "$RUNNER_TEMP/minio"
             MINIO_ROOT_USER=pear MINIO_ROOT_PASSWORD=pear-dev-secret \
               "$RUNNER_TEMP/minio" server "$RUNNER_TEMP/minio-data" --address 127.0.0.1:9000 &
