@@ -54,6 +54,8 @@ pnpm dev                    # http://localhost:3000
 
 MinIO Console: [http://localhost:9001](http://localhost:9001) (`pear` / `pear-dev-secret`). Бакет `pear-media` создаётся автоматически сервисом `minio-init`.
 
+Dev и CI используют образ `bitnamilegacy/minio:2025.7.23-debian-12-r5`: upstream убрал community-образ `minio/minio` и бинарные сборки. Причины и план перехода на поддерживаемый S3 — в [ADR 0005](./docs/adr/0005-minio-legacy-image.md).
+
 ### Полезные команды
 
 | Команда                                      | Что делает                            |
