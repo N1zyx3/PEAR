@@ -1,0 +1,128 @@
+import type { MessageContent } from "./messages";
+
+/** Redis channel shared by the web app, worker and realtime service. */
+export const REALTIME_CHANNEL = "pear:events";
+
+export const RealtimeEvent = {
+  MessageNew: "message:new",
+  MessageUpdated: "message:updated",
+  MessageDeleted: "message:deleted",
+  MessageReaction: "message:reaction",
+  ChatRead: "chat:read",
+  ChatUpdated: "chat:updated",
+  Typing: "typing",
+  Presence: "presence:update",
+} as const;
+
+export type RealtimeEventName = (typeof RealtimeEvent)[keyof typeof RealtimeEvent];
+
+export interface MessageAuthorDto {
+  id: string;
+  username: string | null;
+  displayName: string | null;
+  name: string;
+  image: string | null;
+}
+
+export interface MessageReactionDto {
+  emoji: string;
+  count: number;
+  me: boolean;
+}
+
+export interface MessageReplyPreviewDto {
+  id: string;
+  authorId: string;
+  authorName: string;
+  preview: string;
+  deleted: boolean;
+}
+
+/** Wire shape of a message, identical over tRPC and Socket.IO. */
+export interface MessageDto {
+  id: string;
+  chatId: string;
+  authorId: string;
+  type: "TEXT" | "SYSTEM" | "SLIDES" | "POLL" | "REMINDER";
+  content: MessageContent;
+  contentText: string;
+  clientId: string | null;
+  createdAt: string;
+  editedAt: string | null;
+  deletedAt: string | null;
+  pinnedAt: string | null;
+  author: MessageAuthorDto;
+  replyTo: MessageReplyPreviewDto | null;
+  reactions: MessageReactionDto[];
+}
+
+export interface RealtimeEnvelope<T = unknown> {
+  room: string;
+  event: RealtimeEventName;
+  payload: T;
+}
+
+export interface MessageNewPayload {
+  chatId: string;
+  message: MessageDto;
+}
+
+export interface MessageUpdatedPayload {
+  chatId: string;
+  message: MessageDto;
+}
+
+export interface MessageDeletedPayload {
+  chatId: string;
+  messageId: string;
+  deletedAt: string;
+}
+
+export interface MessageReactionPayload {
+  chatId: string;
+  messageId: string;
+  reactions: MessageReactionDto[];
+  userId: string;
+  emoji: string;
+}
+
+export interface ChatReadPayload {
+  chatId: string;
+  userId: string;
+  messageId: string;
+  lastReadAt: string;
+}
+
+export interface ChatUpdatedPayload {
+  chatId: string;
+}
+
+export interface TypingPayload {
+  chatId: string;
+  userId: string;
+  author: MessageAuthorDto;
+  isTyping: boolean;
+}
+
+export interface PresencePayload {
+  userIds: string[];
+}
+
+export interface SocketAuthTokenPayload {
+  userId: string;
+  membershipId: string;
+  workspaceId: string;
+  exp: number;
+}
+
+export function chatRoom(chatId: string): string {
+  return `chat:${chatId}`;
+}
+
+export function userRoom(userId: string): string {
+  return `user:${userId}`;
+}
+
+export function workspaceRoom(workspaceId: string): string {
+  return `workspace:${workspaceId}`;
+}
