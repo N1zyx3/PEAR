@@ -1,7 +1,10 @@
 import { auditRouter } from "./audit";
+import { chatsRouter } from "./chats";
 import { invitesRouter } from "./invites";
 import { membersRouter } from "./members";
+import { messagesRouter } from "./messages";
 import { profileRouter } from "./profile";
+import { realtimeRouter } from "./realtime";
 import { rolesRouter } from "./roles";
 import { workspaceRouter } from "./workspace";
 import { router } from "../trpc";
@@ -13,6 +16,9 @@ export const appRouter = router({
   invites: invitesRouter,
   profile: profileRouter,
   audit: auditRouter,
+  chats: chatsRouter,
+  messages: messagesRouter,
+  realtime: realtimeRouter,
 });
 
 export type AppRouter = typeof appRouter;
