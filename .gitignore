@@ -11,6 +11,8 @@ build/
 
 # generated
 packages/db/src/generated/
+# re-created by `next dev` on every run
+apps/web/AGENTS.md
 
 # tests
 coverage/

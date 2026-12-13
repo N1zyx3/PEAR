@@ -9,3 +9,4 @@
 | [0003](./0003-unified-chat-model.md)        | Единая модель `Chat` для DM, групп и каналов |
 | [0004](./0004-utc-dates.md)                 | В БД только UTC, таймзоны — IANA             |
 | [0005](./0005-minio-legacy-image.md)        | MinIO из Bitnami Legacy для dev и CI         |
+| [0006](./0006-invite-only-registration.md)  | Регистрация только по инвайтам через хуки    |

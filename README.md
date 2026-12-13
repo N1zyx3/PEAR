@@ -2,7 +2,7 @@
 
 Приватный self-hosted мессенджер для друзей и небольшой команды в эстетике советского ретрофутуризма: текст, фото, видео, аудио, слайды, роли с `@`-рассылкой и умный ввод дат.
 
-> **Статус: этап 0 «Фундамент».** Работает каркас монорепозитория, Prisma-схема домена, dev-инфраструктура, healthcheck, линтеры и CI. Авторизация появится на этапе 1.
+> **Статус: этап 1 «Auth + workspace».** Better Auth с входом по username и паролю, регистрация только по инвайтам, первый пользователь = владелец, профиль, роли с иерархией и permission engine, tRPC API, аудит и отзыв сессий. Real-time и сообщения появятся на этапе 2.
 
 Полный план: [`IMPLEMENTATION_PLAN.md`](./IMPLEMENTATION_PLAN.md).
 
@@ -11,22 +11,29 @@
 | Слой           | Технологии                                                                       |
 | -------------- | -------------------------------------------------------------------------------- |
 | Web            | Next.js 16 (App Router, standalone), React 19, TypeScript strict, Tailwind CSS 4 |
+| API            | tRPC 11, TanStack Query, Zod 4, superjson                                        |
+| Auth           | Better Auth (username + password, Prisma adapter, сессии, инвайты)               |
 | Данные         | PostgreSQL 17, Prisma 7 (`prisma-client` + `@prisma/adapter-pg`)                 |
 | Инфраструктура | Redis 8, MinIO (S3 API), Docker Compose                                          |
 | Валидация      | Zod 4                                                                            |
 | Качество       | ESLint 10, Prettier, Vitest, GitHub Actions                                      |
-| Будущее        | Socket.IO + Redis adapter, BullMQ, Better Auth, Serwist                          |
+| Будущее        | Socket.IO + Redis adapter, BullMQ, Serwist                                       |
 
 ## Структура
 
 ```
 pear/
 ├─ apps/
-│  └─ web/                 # Next.js: UI, route handlers, будущий tRPC
+│  └─ web/                 # Next.js: UI, /api/auth, /api/register, /api/trpc
+│     └─ src/
+│        ├─ app/           # setup, login, join/[code], workspace console
+│        ├─ components/    # формы входа/регистрации и консоль workspace
+│        ├─ lib/           # authClient и tRPC-клиент
+│        └─ server/        # auth, хуки регистрации, tRPC-роутеры, аудит
 ├─ packages/
 │  ├─ config/              # общие tsconfig-пресеты
 │  ├─ db/                  # Prisma schema, миграции, ленивый клиент
-│  └─ shared/              # Zod-схемы env, типы health
+│  └─ shared/              # Zod-схемы, permission engine, env, типы health
 ├─ infra/
 │  └─ compose.dev.yml      # Postgres, Redis, MinIO
 ├─ docs/
@@ -78,6 +85,8 @@ Dev и CI используют образ `bitnamilegacy/minio:2025.7.23-debian-
 | Переменная                                      | Назначение                                                                 |
 | ----------------------------------------------- | -------------------------------------------------------------------------- |
 | `DATABASE_URL`                                  | PostgreSQL                                                                 |
+| `BETTER_AUTH_SECRET`                            | Секрет Better Auth (>= 32 символов; в production должен быть уникальным)   |
+| `BETTER_AUTH_URL`                               | Канонический URL auth; по умолчанию равен `APP_URL`                        |
 | `REDIS_URL`                                     | Redis (pub/sub, presence, BullMQ)                                          |
 | `S3_ENDPOINT` / `S3_PUBLIC_URL`                 | MinIO endpoint; публичный URL должен совпадать с подписью presigned-ссылок |
 | `S3_BUCKET` / `S3_ACCESS_KEY` / `S3_SECRET_KEY` | Доступ к S3                                                                |
@@ -102,6 +111,17 @@ Dev и CI используют образ `bitnamilegacy/minio:2025.7.23-debian-
 - CHECK-ограничение на цель упоминания (`USER`, `ROLE`, `EVERYONE`/`HERE` — взаимоисключающие);
 - UUIDv7 для прикладных сущностей, UTC для всех моментов времени.
 
+## Аутентификация и доступ
+
+- **Первый запуск:** откройте `/setup` — первая учётная запись создаёт рабочее пространство и становится его владельцем.
+- **Дальше — только инвайты:** владелец или участник с правом `create_invites` создаёт ссылку `/join/<code>` в разделе «Инвайты».
+- **Вход:** `/login`, по имени пользователя и паролю (email опционален; без email создаётся технический адрес).
+- **Права:** 13 permissions, иерархия ролей по `position`; владелец неприкосновенен, не-владельцу нельзя выдавать роль выше своей.
+- **Аудит:** создание/отзыв инвайтов, изменение ролей, исключение участника, смена workspace и отзыв сессий.
+- **Сессии:** список активных устройств и отзыв любой сессии; забаненный аккаунт не получает новых сессий.
+
+Прямой вызов Better Auth `/api/auth/sign-up/email` без заголовка `x-pear-invite-code` отклоняется database hook-ом. Подробнее — [ADR 0006](./docs/adr/0006-invite-only-registration.md).
+
 ## CI
 
 `.github/workflows/ci.yml` запускает на каждый push/PR:
@@ -123,4 +143,4 @@ Dev и CI используют образ `bitnamilegacy/minio:2025.7.23-debian-
 
 ## Дорожная карта
 
-Этап 0 завершён. Следующий — **Auth + workspace**: Better Auth, вход по username и паролю, инвайты, первый пользователь = owner, профиль, роли и permission engine, аудит.
+Этапы 0 и 1 завершены. Следующий — **Ядро сообщений**: чаты, DM/группы/каналы, CRUD сообщений, курсорная пагинация, realtime через Socket.IO, optimistic UI, ответы, реакции, read/typing/presence и поиск FTS.

@@ -11,11 +11,12 @@
 
 ## Project Navigation
 
-- `apps/web/src/app` — App Router pages and route handlers (`/api/health`).
-- `apps/web/src/env/client.ts` — validated public env.
-- `packages/db/src/client.ts` — lazy Prisma client with `PrismaPg` adapter.
-- `packages/db/prisma/migrations` — SQL migrations (including FTS index/checks).
-- `packages/shared/src` — env schemas, health types.
-- `packages/config/tsconfig` — shared TypeScript presets.
-- `infra/compose.dev.yml` — Postgres, Redis, MinIO for local development.
-- `docs/adr` — architecture decisions; `IMPLEMENTATION_PLAN.md` — roadmap.
+- `apps/web/src/app` — маршруты: `/setup`, `/login`, `/join/[code]`, workspace console, `/api/auth`, `/api/register`, `/api/trpc`.
+- `apps/web/src/server/auth.ts` — Better Auth: Prisma adapter, username plugin, rate limit, database hooks.
+- `apps/web/src/server/auth-hooks.ts` — bootstrap workspace, инвайты, компенсация неудачной регистрации, бан сессий.
+- `apps/web/src/server/trpc` — контекст, protected/permission procedures и роутеры `workspace`, `members`, `roles`, `invites`, `profile`, `audit`.
+- `apps/web/src/components` — формы входа/регистрации, консоль workspace.
+- `packages/shared/src/permissions.ts` — список прав и permission engine (юнит-тесты рядом).
+- `packages/shared/src/identity.ts`, `workspace.ts` — Zod-схемы границ.
+- `packages/db/src/client.ts` — lazy Prisma client; `packages/db/prisma/schema.prisma` — домен.
+- `docs/adr` — ADR, включая приглашения только по инвайтам; `IMPLEMENTATION_PLAN.md` — дорожная карта.
