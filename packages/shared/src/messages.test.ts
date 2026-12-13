@@ -30,15 +30,15 @@ describe("message AST", () => {
   });
 
   it("allows a message made only of a mention", () => {
-    expect(
-      messageContentSchema.safeParse([{ type: "mention", kind: "everyone" }]).success,
-    ).toBe(true);
+    expect(messageContentSchema.safeParse([{ type: "mention", kind: "everyone" }]).success).toBe(
+      true,
+    );
   });
 
   it("rejects oversized content", () => {
-    expect(
-      messageContentSchema.safeParse([{ type: "text", text: "а".repeat(4001) }]).success,
-    ).toBe(false);
+    expect(messageContentSchema.safeParse([{ type: "text", text: "а".repeat(4001) }]).success).toBe(
+      false,
+    );
   });
 
   it("deduplicates mentions and preserves order", () => {
@@ -102,8 +102,6 @@ describe("unread counter", () => {
   });
 
   it("treats a missing read mark as everything unread", () => {
-    expect(
-      calculateUnreadCount([{ createdAt: "2026-12-13T11:00:00Z" }], null),
-    ).toBe(1);
+    expect(calculateUnreadCount([{ createdAt: "2026-12-13T11:00:00Z" }], null)).toBe(1);
   });
 });

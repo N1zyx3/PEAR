@@ -12,11 +12,7 @@ export const chatNameSchema = z
   .min(1, "Укажите название чата")
   .max(64, "Максимум 64 символа");
 
-export const chatTopicSchema = z
-  .string()
-  .trim()
-  .max(250, "Максимум 250 символов")
-  .nullable();
+export const chatTopicSchema = z.string().trim().max(250, "Максимум 250 символов").nullable();
 
 export const chatCreateInputSchema = z
   .object({

@@ -27,6 +27,7 @@ export const serverEnvSchema = z
     DATABASE_URL: z.string().min(1).default("postgresql://pear:pear@localhost:5432/pear"),
 
     REDIS_URL: z.string().min(1).default("redis://localhost:6379"),
+    REALTIME_PORT: z.coerce.number().int().min(1).max(65_535).default(3001),
 
     S3_ENDPOINT: z.url().default("http://localhost:9000"),
     S3_PUBLIC_URL: z.url().optional(),
@@ -80,6 +81,7 @@ export function getServerEnv(source: EnvSource = process.env): ServerEnv {
 export const clientEnvSchema = z.object({
   NEXT_PUBLIC_APP_NAME: z.string().min(1).default("Г.Р.У.Ш.А."),
   NEXT_PUBLIC_APP_URL: z.url().default("http://localhost:3000"),
+  NEXT_PUBLIC_REALTIME_URL: z.url().default("http://localhost:3001"),
 });
 
 export type ClientEnv = z.infer<typeof clientEnvSchema>;

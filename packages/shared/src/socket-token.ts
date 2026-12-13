@@ -54,8 +54,7 @@ export function verifySocketToken(
 
   try {
     const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as
-      | (SocketAuthTokenPayload & { v?: number })
-      | null;
+      (SocketAuthTokenPayload & { v?: number }) | null;
 
     if (!parsed || parsed.v !== TOKEN_VERSION) {
       return null;
