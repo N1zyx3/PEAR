@@ -12,6 +12,10 @@ export const AuditAction = {
   MemberRolesChanged: "member.roles_changed",
   MemberRemoved: "member.removed",
   SessionRevoked: "session.revoked",
+  ChatCreated: "chat.created",
+  ChatUpdated: "chat.updated",
+  ChatMemberAdded: "chat.member_added",
+  ChatMemberRemoved: "chat.member_removed",
 } as const;
 
 export type AuditActionName = (typeof AuditAction)[keyof typeof AuditAction];
