@@ -10,8 +10,10 @@
   "scripts": {
     "postinstall": "pnpm db:generate",
     "dev": "pnpm --filter @pear/web dev",
+    "dev:realtime": "pnpm --filter @pear/realtime dev",
     "build": "pnpm db:generate && pnpm -r --if-present build",
     "start": "pnpm --filter @pear/web start",
+    "start:realtime": "pnpm --filter @pear/realtime start",
     "lint": "eslint .",
     "typecheck": "pnpm db:generate && pnpm -r --if-present typecheck",
     "test": "pnpm -r --if-present test",

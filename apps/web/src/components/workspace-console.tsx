@@ -5,6 +5,8 @@ import type { inferRouterOutputs } from "@trpc/server";
 import { useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 
+import { ChatConsole } from "@/components/chat-console";
+import { RealtimeProvider } from "@/components/realtime-provider";
 import { TRPCProvider } from "@/components/trpc-provider";
 import { authClient } from "@/lib/auth-client";
 import { trpc } from "@/lib/trpc";
@@ -18,7 +20,8 @@ type Invite = RouterOutputs["invites"]["list"]["items"][number];
 type AuditItem = RouterOutputs["audit"]["list"]["items"][number];
 type SessionItem = RouterOutputs["profile"]["sessions"][number];
 
-type SectionId = "overview" | "profile" | "members" | "roles" | "invites" | "audit" | "sessions";
+type SectionId =
+  "chats" | "overview" | "profile" | "members" | "roles" | "invites" | "audit" | "sessions";
 
 const fieldClass =
   "w-full border border-olive-700 bg-olive-950/70 px-3 py-2 font-mono text-sm text-paper outline-none transition-colors placeholder:text-paper-dim/50 focus:border-phosphor/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-phosphor";
@@ -103,7 +106,9 @@ function OkLine({ children }: { children: ReactNode }) {
 export function WorkspaceConsole() {
   return (
     <TRPCProvider>
-      <Console />
+      <RealtimeProvider>
+        <Console />
+      </RealtimeProvider>
     </TRPCProvider>
   );
 }
@@ -111,7 +116,7 @@ export function WorkspaceConsole() {
 function Console() {
   const overview = trpc.workspace.overview.useQuery();
   const router = useRouter();
-  const [section, setSection] = useState<SectionId>("overview");
+  const [section, setSection] = useState<SectionId>("chats");
   const [signingOut, setSigningOut] = useState(false);
 
   async function signOut() {
@@ -147,6 +152,7 @@ function Console() {
   const data = overview.data;
   const granted = new Set<Permission>(data.permissions);
   const tabs: { id: SectionId; label: string; visible: boolean }[] = [
+    { id: "chats", label: "Чаты", visible: true },
     { id: "overview", label: "Сводка", visible: true },
     { id: "profile", label: "Профиль", visible: true },
     { id: "members", label: "Участники", visible: true },
@@ -177,7 +183,7 @@ function Console() {
         <div className="flex items-center gap-2">
           <span className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.2em] text-paper-dim">
             <span className="status-lamp size-1.5 rounded-full bg-patina" aria-hidden="true" />
-            этап 1 · auth
+            этап 2 · сообщения
           </span>
           <button
             className={ghostButtonClass}
@@ -210,6 +216,7 @@ function Console() {
           ))}
       </nav>
 
+      {section === "chats" ? <ChatConsole currentUser={data.user} granted={granted} /> : null}
       {section === "overview" ? <OverviewSection data={data} /> : null}
       {section === "profile" ? <ProfileSection user={data.user} /> : null}
       {section === "members" ? (
@@ -222,7 +229,7 @@ function Console() {
 
       <footer className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-olive-700/70 pt-4 font-mono text-[10px] uppercase tracking-[0.2em] text-paper-dim">
         <span>Гражданское Ретранслирующее Устройство · 2026</span>
-        <span className="text-phosphor-dim">v0.1.0 · stage 1</span>
+        <span className="text-phosphor-dim">v0.2.0 · stage 2</span>
       </footer>
     </main>
   );
