@@ -10,23 +10,50 @@ export const logLevelSchema = z.enum([
   "silent",
 ]);
 
-export const serverEnvSchema = z.object({
-  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
-  APP_URL: z.url().default("http://localhost:3000"),
+/** Only valid for local development; production refuses to start with it. */
+export const DEV_BETTER_AUTH_SECRET = "pear-development-secret-change-me-0123456789abcdef";
 
-  DATABASE_URL: z.string().min(1).default("postgresql://pear:pear@localhost:5432/pear"),
+export const serverEnvSchema = z
+  .object({
+    NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+    APP_URL: z.url().default("http://localhost:3000"),
 
-  REDIS_URL: z.string().min(1).default("redis://localhost:6379"),
+    BETTER_AUTH_SECRET: z
+      .string()
+      .min(32, "BETTER_AUTH_SECRET must be at least 32 characters")
+      .default(DEV_BETTER_AUTH_SECRET),
+    BETTER_AUTH_URL: z.url().optional(),
 
-  S3_ENDPOINT: z.url().default("http://localhost:9000"),
-  S3_PUBLIC_URL: z.url().optional(),
-  S3_REGION: z.string().min(1).default("us-east-1"),
-  S3_BUCKET: z.string().min(1).default("pear-media"),
-  S3_ACCESS_KEY: z.string().min(1).default("pear"),
-  S3_SECRET_KEY: z.string().min(1).default("pear-dev-secret"),
+    DATABASE_URL: z.string().min(1).default("postgresql://pear:pear@localhost:5432/pear"),
 
-  LOG_LEVEL: logLevelSchema.default("info"),
-});
+    REDIS_URL: z.string().min(1).default("redis://localhost:6379"),
+
+    S3_ENDPOINT: z.url().default("http://localhost:9000"),
+    S3_PUBLIC_URL: z.url().optional(),
+    S3_REGION: z.string().min(1).default("us-east-1"),
+    S3_BUCKET: z.string().min(1).default("pear-media"),
+    S3_ACCESS_KEY: z.string().min(1).default("pear"),
+    S3_SECRET_KEY: z.string().min(1).default("pear-dev-secret"),
+
+    LOG_LEVEL: logLevelSchema.default("info"),
+
+    // Set by Next.js during `next build`; lets the build run with local
+    // defaults while a production server still refuses the development secret.
+    NEXT_PHASE: z.string().optional(),
+  })
+  .superRefine((env, ctx) => {
+    if (
+      env.NODE_ENV === "production" &&
+      env.NEXT_PHASE !== "phase-production-build" &&
+      env.BETTER_AUTH_SECRET === DEV_BETTER_AUTH_SECRET
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["BETTER_AUTH_SECRET"],
+        message: "Set a unique BETTER_AUTH_SECRET in production",
+      });
+    }
+  });
 
 export type ServerEnv = z.infer<typeof serverEnvSchema>;
 
