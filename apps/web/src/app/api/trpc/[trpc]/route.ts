@@ -1,0 +1,18 @@
+import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
+
+import { createTRPCContext } from "@/server/trpc/context";
+import { appRouter } from "@/server/trpc/routers";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+function handler(request: Request): Promise<Response> {
+  return fetchRequestHandler({
+    endpoint: "/api/trpc",
+    req: request,
+    router: appRouter,
+    createContext: () => createTRPCContext({ headers: request.headers }),
+  });
+}
+
+export { handler as GET, handler as POST };
