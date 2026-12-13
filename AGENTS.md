@@ -14,8 +14,12 @@
 - `apps/web/src/app` — маршруты: `/setup`, `/login`, `/join/[code]`, workspace console, `/api/auth`, `/api/register`, `/api/trpc`.
 - `apps/web/src/server/auth.ts` — Better Auth: Prisma adapter, username plugin, rate limit, database hooks.
 - `apps/web/src/server/auth-hooks.ts` — bootstrap workspace, инвайты, компенсация неудачной регистрации, бан сессий.
-- `apps/web/src/server/trpc` — контекст, protected/permission procedures и роутеры `workspace`, `members`, `roles`, `invites`, `profile`, `audit`.
-- `apps/web/src/components` — формы входа/регистрации, консоль workspace.
+- `apps/web/src/server/trpc` — контекст, protected/permission procedures и роутеры `workspace`, `members`, `roles`, `invites`, `profile`, `audit`, `chats`, `messages`, `realtime`.
+- `apps/web/src/server/trpc/routers/chats.ts`, `messages.ts` — чаты, курсорная пагинация, FTS-поиск, реакции и прочитанность; DTO в `server/chat-dto.ts` и `server/message-dto.ts`.
+- `apps/web/src/server/events.ts` — публикация конвертов в Redis-канал `pear:events`.
+- `apps/realtime/src/index.ts` — Socket.IO, HMAC-рукопожатие, комнаты, presence/typing.
+- `apps/web/src/components/chat-console.tsx` — чат-интерфейс и optimistic UI; `realtime-provider.tsx` — сокет-клиент.
+- `packages/shared/src/messages.ts`, `realtime.ts`, `chats.ts` — AST сообщений, контракты событий, схемы чатов.
 - `packages/shared/src/permissions.ts` — список прав и permission engine (юнит-тесты рядом).
 - `packages/shared/src/identity.ts`, `workspace.ts` — Zod-схемы границ.
 - `packages/db/src/client.ts` — lazy Prisma client; `packages/db/prisma/schema.prisma` — домен.

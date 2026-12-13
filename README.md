@@ -2,7 +2,7 @@
 
 Приватный self-hosted мессенджер для друзей и небольшой команды в эстетике советского ретрофутуризма: текст, фото, видео, аудио, слайды, роли с `@`-рассылкой и умный ввод дат.
 
-> **Статус: этап 1 «Auth + workspace».** Better Auth с входом по username и паролю, регистрация только по инвайтам, первый пользователь = владелец, профиль, роли с иерархией и permission engine, tRPC API, аудит и отзыв сессий. Real-time и сообщения появятся на этапе 2.
+> **Статус: этап 2 «Ядро сообщений».** Chats/DM/группы/каналы, курсорная пагинация, оптимистичная отправка с идемпотентным `clientId`, ответы, реакции, прочитанность, typing/presence через отдельный Socket.IO-сервис и полнотекстовый поиск на русском. Остальное из этапа 1 — готово: Better Auth, инвайты, роли, permission engine, аудит.
 
 Полный план: [`IMPLEMENTATION_PLAN.md`](./IMPLEMENTATION_PLAN.md).
 
@@ -14,26 +14,28 @@
 | API            | tRPC 11, TanStack Query, Zod 4, superjson                                        |
 | Auth           | Better Auth (username + password, Prisma adapter, сессии, инвайты)               |
 | Данные         | PostgreSQL 17, Prisma 7 (`prisma-client` + `@prisma/adapter-pg`)                 |
+| Realtime       | Socket.IO 4, Redis pub/sub, HMAC-токен рукопожатия                               |
 | Инфраструктура | Redis 8, MinIO (S3 API), Docker Compose                                          |
 | Валидация      | Zod 4                                                                            |
 | Качество       | ESLint 10, Prettier, Vitest, GitHub Actions                                      |
-| Будущее        | Socket.IO + Redis adapter, BullMQ, Serwist                                       |
+| Будущее        | BullMQ, Serwist, Web Push                                                        |
 
 ## Структура
 
 ```
 pear/
 ├─ apps/
-│  └─ web/                 # Next.js: UI, /api/auth, /api/register, /api/trpc
-│     └─ src/
-│        ├─ app/           # setup, login, join/[code], workspace console
-│        ├─ components/    # формы входа/регистрации и консоль workspace
-│        ├─ lib/           # authClient и tRPC-клиент
-│        └─ server/        # auth, хуки регистрации, tRPC-роутеры, аудит
+│  ├─ web/                 # Next.js: UI, /api/auth, /api/register, /api/trpc
+│  │  └─ src/
+│  │     ├─ app/           # setup, login, join/[code], workspace console
+│  │     ├─ components/    # вход/регистрация, консоль, чаты, realtime-provider
+│  │     ├─ lib/           # authClient и tRPC-клиент
+│  │     └─ server/        # auth, tRPC-роутеры, DTO, Redis-события, аудит
+│  └─ realtime/            # Socket.IO: auth, комнаты, presence, typing
 ├─ packages/
 │  ├─ config/              # общие tsconfig-пресеты
 │  ├─ db/                  # Prisma schema, миграции, ленивый клиент
-│  └─ shared/              # Zod-схемы, permission engine, env, типы health
+│  └─ shared/              # Zod-схемы, AST сообщений, права, env, realtime-контракты
 ├─ infra/
 │  └─ compose.dev.yml      # Postgres, Redis, MinIO
 ├─ docs/
@@ -55,6 +57,7 @@ cp .env.example .env        # Windows: Copy-Item .env.example .env
 pnpm infra:up               # Postgres + Redis + MinIO
 pnpm db:migrate             # применить начальную миграцию
 pnpm dev                    # http://localhost:3000
+pnpm dev:realtime           # http://localhost:3001 (во втором терминале)
 ```
 
 Проверка узла: [`http://localhost:3000/api/health`](http://localhost:3000/api/health). Без запущенных Postgres/Redis/MinIO endpoint вернёт `503` и подробности по каждому компоненту.
@@ -68,6 +71,7 @@ Dev и CI используют образ `bitnamilegacy/minio:2025.7.23-debian-
 | Команда                                      | Что делает                            |
 | -------------------------------------------- | ------------------------------------- |
 | `pnpm dev`                                   | Next.js dev-сервер                    |
+| `pnpm dev:realtime`                          | Socket.IO-сервер realtime             |
 | `pnpm build`                                 | `prisma generate` + production-сборка |
 | `pnpm lint` / `pnpm typecheck` / `pnpm test` | Качество кода                         |
 | `pnpm format` / `pnpm format:check`          | Prettier                              |
@@ -88,6 +92,8 @@ Dev и CI используют образ `bitnamilegacy/minio:2025.7.23-debian-
 | `BETTER_AUTH_SECRET`                            | Секрет Better Auth (>= 32 символов; в production должен быть уникальным)   |
 | `BETTER_AUTH_URL`                               | Канонический URL auth; по умолчанию равен `APP_URL`                        |
 | `REDIS_URL`                                     | Redis (pub/sub, presence, BullMQ)                                          |
+| `REALTIME_PORT`                                 | Порт Socket.IO-сервиса, по умолчанию `3001`                                |
+| `NEXT_PUBLIC_REALTIME_URL`                      | URL realtime для браузера (`http://localhost:3001`)                        |
 | `S3_ENDPOINT` / `S3_PUBLIC_URL`                 | MinIO endpoint; публичный URL должен совпадать с подписью presigned-ссылок |
 | `S3_BUCKET` / `S3_ACCESS_KEY` / `S3_SECRET_KEY` | Доступ к S3                                                                |
 | `APP_URL`                                       | Канонический URL приложения                                                |
@@ -122,6 +128,17 @@ Dev и CI используют образ `bitnamilegacy/minio:2025.7.23-debian-
 
 Прямой вызов Better Auth `/api/auth/sign-up/email` без заголовка `x-pear-invite-code` отклоняется database hook-ом. Подробнее — [ADR 0006](./docs/adr/0006-invite-only-registration.md).
 
+## Сообщения и realtime
+
+- **Чаты:** личные (уникальный `dmKey`), группы и каналы. Публичные каналы видны всем, отправка — после вступления; создание каналов требует `manage_channels`.
+- **Отправка:** `messages.send` принимает AST, `clientId` и `replyToId`. Уникальность `(authorId, clientId)` делает повторную отправку безопасной, а UI показывает оптимистичное сообщение до ответа сервера.
+- **Реакции, закрепление, редактирование и мягкое удаление** проверяются на сервере: автор или `manage_messages`, закрепление — `pin_messages`.
+- **Прочитанность:** `ReadState.unreadCount` обновляется в транзакции; `chats.markRead` фиксирует `lastReadMessageId` и публикует `chat:read`. Непрочитанные счётчики видны в списке чатов.
+- **Realtime:** web публикует события в Redis-канал `pear:events`, `apps/realtime` раздаёт их в комнаты через Socket.IO. Браузер получает короткоживущий HMAC-токен через `realtime.token`. Presence и typing эфемерны и в БД не пишутся.
+- **Поиск:** `messages.search` использует GIN-индекс `to_tsvector('russian', contentText)` и учитывает доступные пользователю чаты.
+
+Контракты AST, событий и токена лежат в `packages/shared`; подробности — в [ADR 0007](./docs/adr/0007-message-core-and-realtime.md).
+
 ## CI
 
 `.github/workflows/ci.yml` запускает на каждый push/PR:
@@ -135,12 +152,13 @@ Dev и CI используют образ `bitnamilegacy/minio:2025.7.23-debian-
 ## Документация
 
 - [`docs/adr`](./docs/adr) — принятые архитектурные решения:
-  - отдельный realtime-сервис;
+  - отдельный realtime-сервис и протокол событий;
   - Better Auth;
   - единая модель `Chat`;
-  - UTC + IANA-таймзоны.
+  - UTC + IANA-таймзоны;
+  - AST сообщений и идемпотентная отправка.
 - [`AGENTS.md`](./AGENTS.md) — краткая карта проекта для ИИ-агентов.
 
 ## Дорожная карта
 
-Этапы 0 и 1 завершены. Следующий — **Ядро сообщений**: чаты, DM/группы/каналы, CRUD сообщений, курсорная пагинация, realtime через Socket.IO, optimistic UI, ответы, реакции, read/typing/presence и поиск FTS.
+Этапы 0, 1 и 2 завершены. Следующий — **Медиа**: presigned upload в MinIO, re-encode изображений, видео/аудио, голосовые сообщения, waveform и очистка сиротских вложений.

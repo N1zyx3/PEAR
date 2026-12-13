@@ -11,7 +11,7 @@ Socket.IO также требует долгоживущих WebSocket-соед�
 
 ## Решение
 
-Realtime выносится в отдельное приложение `apps/realtime` (Node + Socket.IO). Web и worker публикуют события через `@socket.io/redis-emitter`, realtime раздаёт их в комнаты `chat:{id}`, `user:{id}`, `workspace:{id}` через `@socket.io/redis-adapter`.
+Realtime выносится в отдельное приложение `apps/realtime` (Node + Socket.IO). Web и worker публикуют события в общий Redis-канал `pear:events`, realtime раздаёт их в комнаты `chat:{id}`, `user:{id}`, `workspace:{id}`. Текущая реализация использует собственный конверт `{ room, event, payload }` и подписку на канал вместо `@socket.io/redis-emitter`; контракт и рукопожатие описаны в [ADR 0007](./0007-message-core-and-realtime.md).
 
 ## Последствия
 
