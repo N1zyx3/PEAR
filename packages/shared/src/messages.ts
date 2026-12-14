@@ -168,6 +168,8 @@ export const messageSendInputSchema = z
     content: messageContentArraySchema.default([]),
     attachmentIds: mediaAttachmentIdsSchema,
     replyToId: z.uuid().nullable().optional(),
+    /** ISO instant; when in the future the message is stored as scheduled. */
+    scheduledFor: z.iso.datetime({ offset: true }).nullable().optional(),
   })
   .superRefine((input, ctx) => {
     if (!hasMessageContent(input.content) && input.attachmentIds.length === 0) {
@@ -206,6 +208,14 @@ export const messageEditInputSchema = z.object({
 export type MessageEditInput = z.infer<typeof messageEditInputSchema>;
 
 export const messageIdInputSchema = z.object({ messageId: z.uuid() });
+
+/** A scheduled message can be rescheduled or cancelled by its author. */
+export const messageRescheduleInputSchema = z.object({
+  messageId: z.uuid(),
+  scheduledFor: z.iso.datetime({ offset: true }).nullable(),
+});
+
+export type MessageRescheduleInput = z.infer<typeof messageRescheduleInputSchema>;
 
 export const messagePinInputSchema = z.object({
   messageId: z.uuid(),

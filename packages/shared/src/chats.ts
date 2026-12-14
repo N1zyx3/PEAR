@@ -61,6 +61,13 @@ export const chatMarkReadInputSchema = z.object({
 
 export type ChatMarkReadInput = z.infer<typeof chatMarkReadInputSchema>;
 
+export const chatNotificationLevelInputSchema = z.object({
+  chatId: z.uuid(),
+  level: z.enum(["ALL", "MENTIONS", "MUTE"]),
+});
+
+export type ChatNotificationLevelInput = z.infer<typeof chatNotificationLevelInputSchema>;
+
 export const typingInputSchema = z.object({
   chatId: z.uuid(),
   isTyping: z.boolean(),

@@ -50,6 +50,17 @@ export const serverEnvSchema = z
       .default(24),
     MEDIA_CLEANUP_SECRET: z.string().min(16).optional(),
 
+    // Bearer secret for worker-triggered maintenance endpoints (scheduled
+    // messages, reminders, push delivery). Leave unset to disable them.
+    MAINTENANCE_SECRET: z.string().min(16).optional(),
+    WORKER_INTERVAL_SECONDS: z.coerce.number().int().min(1).max(3600).default(10),
+    WORKER_PORT: z.coerce.number().int().min(1).max(65_535).default(3002),
+
+    // Web Push (VAPID). Generate once with `pnpm web-push generate-vapid-keys`.
+    VAPID_PUBLIC_KEY: z.string().min(1).optional(),
+    VAPID_PRIVATE_KEY: z.string().min(1).optional(),
+    VAPID_SUBJECT: z.string().min(1).default("mailto:admin@example.com"),
+
     LOG_LEVEL: logLevelSchema.default("info"),
 
     // Set by Next.js during `next build`; lets the build run with local
@@ -96,6 +107,7 @@ export const clientEnvSchema = z.object({
   NEXT_PUBLIC_APP_NAME: z.string().min(1).default("Г.Р.У.Ш.А."),
   NEXT_PUBLIC_APP_URL: z.url().default("http://localhost:3000"),
   NEXT_PUBLIC_REALTIME_URL: z.url().default("http://localhost:3001"),
+  NEXT_PUBLIC_VAPID_PUBLIC_KEY: z.string().min(1).optional(),
 });
 
 export type ClientEnv = z.infer<typeof clientEnvSchema>;

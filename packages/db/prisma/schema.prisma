@@ -49,6 +49,7 @@ model User {
   readStates         ReadState[]
   notifications      Notification[]     @relation("NotificationRecipient")
   actedNotifications Notification[]     @relation("NotificationActor")
+  notificationPref   NotificationPreference?
   pushSubscriptions  PushSubscription[]
   reminders          Reminder[]
   pollVotes          PollVote[]
@@ -374,6 +375,7 @@ model Notification {
   type      NotificationType
   payload   Json             @default("{}")
   readAt    DateTime?
+  pushedAt  DateTime?
   createdAt DateTime         @default(now())
 
   user    User     @relation("NotificationRecipient", fields: [userId], references: [id], onDelete: Cascade)
@@ -381,8 +383,26 @@ model Notification {
   chat    Chat?    @relation(fields: [chatId], references: [id], onDelete: Cascade)
   message Message? @relation(fields: [messageId], references: [id], onDelete: Cascade)
 
+  // One in-app notification per recipient per message. Role and direct
+  // mentions are collapsed into a single row with the strongest type.
+  @@unique([userId, messageId])
   @@index([userId, readAt, createdAt(sort: Desc)])
+  @@index([pushedAt, createdAt])
   @@map("notifications")
+}
+
+model NotificationPreference {
+  userId        String            @id
+  level         NotificationLevel @default(ALL)
+  pushEnabled   Boolean           @default(true)
+  dndEnabled    Boolean           @default(false)
+  dndStartMinute Int?
+  dndEndMinute   Int?
+  updatedAt     DateTime          @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("notification_preferences")
 }
 
 model PushSubscription {
@@ -572,6 +592,8 @@ enum MentionType {
 enum NotificationType {
   MENTION
   ROLE_MENTION
+  EVERYONE
+  HERE
   REPLY
   DM
   SYSTEM

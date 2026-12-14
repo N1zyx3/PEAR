@@ -1,5 +1,6 @@
 import type { MessageAttachmentDto } from "./media";
 import type { MessageContent } from "./messages";
+import type { NotificationDto } from "./notifications";
 
 /** Redis channel shared by the web app, worker and realtime service. */
 export const REALTIME_CHANNEL = "pear:events";
@@ -13,6 +14,9 @@ export const RealtimeEvent = {
   ChatUpdated: "chat:updated",
   Typing: "typing",
   Presence: "presence:update",
+  NotificationNew: "notification:new",
+  NotificationRead: "notification:read",
+  ReminderFired: "reminder:fired",
 } as const;
 
 export type RealtimeEventName = (typeof RealtimeEvent)[keyof typeof RealtimeEvent];
@@ -53,6 +57,8 @@ export interface MessageDto {
   editedAt: string | null;
   deletedAt: string | null;
   pinnedAt: string | null;
+  scheduledFor: string | null;
+  sentAt: string | null;
   author: MessageAuthorDto;
   replyTo: MessageReplyPreviewDto | null;
   reactions: MessageReactionDto[];
@@ -108,6 +114,23 @@ export interface TypingPayload {
 
 export interface PresencePayload {
   userIds: string[];
+}
+
+export interface NotificationNewPayload {
+  notification: NotificationDto;
+}
+
+export interface NotificationReadPayload {
+  notificationIds: string[];
+  readAt: string;
+}
+
+export interface ReminderFiredPayload {
+  reminderId: string;
+  messageId: string | null;
+  chatId: string | null;
+  note: string | null;
+  remindAt: string;
 }
 
 export interface SocketAuthTokenPayload {
