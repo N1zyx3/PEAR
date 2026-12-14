@@ -216,6 +216,29 @@ export const messagesRouter = router({
       }
     }
 
+    if (input.attachmentIds.length > 0) {
+      if (!hasPermission(ctx.actor, "attach_files")) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Нет права прикреплять файлы" });
+      }
+
+      const attachments = await ctx.db.attachment.findMany({
+        where: {
+          id: { in: input.attachmentIds },
+          uploaderId: userId,
+          messageId: null,
+          status: "READY",
+        },
+        select: { id: true },
+      });
+
+      if (attachments.length !== input.attachmentIds.length) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Одно из вложений не готово или уже прикреплено к сообщению",
+        });
+      }
+    }
+
     const contentText = messageContentToText(input.content);
     const mentionRows = await validateMentions({
       db: ctx.db,
@@ -240,6 +263,10 @@ export const messagesRouter = router({
           clientId: input.clientId,
           replyToId: input.replyToId ?? null,
           sentAt: new Date(),
+          attachments:
+            input.attachmentIds.length > 0
+              ? { connect: input.attachmentIds.map((id) => ({ id })) }
+              : undefined,
           mentions: mentionRows.length > 0 ? { create: mentionCreateData(mentionRows) } : undefined,
         },
         include: messageInclude,

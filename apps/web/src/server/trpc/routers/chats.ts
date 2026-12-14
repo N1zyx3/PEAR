@@ -156,6 +156,7 @@ export const chatsRouter = router({
       }),
       permissions: {
         canSend: Boolean(membership) && hasPermission(ctx.actor, "send_messages"),
+        canAttach: Boolean(membership) && hasPermission(ctx.actor, "attach_files"),
         canManage: chat.type !== "DM" && (manager || workspaceManager),
         canPin: hasPermission(ctx.actor, "pin_messages"),
       },

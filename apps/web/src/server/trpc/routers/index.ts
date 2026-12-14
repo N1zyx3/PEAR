@@ -1,6 +1,7 @@
 import { auditRouter } from "./audit";
 import { chatsRouter } from "./chats";
 import { invitesRouter } from "./invites";
+import { mediaRouter } from "./media";
 import { membersRouter } from "./members";
 import { messagesRouter } from "./messages";
 import { profileRouter } from "./profile";
@@ -18,6 +19,7 @@ export const appRouter = router({
   audit: auditRouter,
   chats: chatsRouter,
   messages: messagesRouter,
+  media: mediaRouter,
   realtime: realtimeRouter,
 });
 

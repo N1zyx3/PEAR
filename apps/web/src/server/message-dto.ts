@@ -1,11 +1,14 @@
 import type { Prisma } from "@pear/db";
 import {
+  attachmentPreviewLabel,
   messageContentSchema,
   messagePreview,
   type MessageContent,
   type MessageDto,
   type MessageReactionDto,
 } from "@pear/shared";
+
+import { attachmentSelect, toAttachmentDto } from "./media-dto";
 
 export const messageAuthorSelect = {
   id: true,
@@ -17,10 +20,18 @@ export const messageAuthorSelect = {
 
 export const messageInclude = {
   author: { select: messageAuthorSelect },
+  attachments: {
+    where: { status: "READY" },
+    select: attachmentSelect,
+  },
   reactions: { select: { emoji: true, userId: true } },
   replyTo: {
     include: {
       author: { select: messageAuthorSelect },
+      attachments: {
+        where: { status: "READY" },
+        select: attachmentSelect,
+      },
     },
   },
 } satisfies Prisma.MessageInclude;
@@ -37,13 +48,20 @@ export function parseMessageContent(value: Prisma.JsonValue, fallbackText: strin
   return text ? [{ type: "text", text }] : [];
 }
 
-function replyPreview(content: MessageContent): string {
+function replyPreview(
+  content: MessageContent,
+  attachments: readonly { kind: MessageDto["attachments"][number]["kind"] }[],
+): string {
   const text = messagePreview(content, 80);
   if (text) {
     return text;
   }
 
-  return content.some((node) => node.type === "mention") ? "@упоминание" : "Вложение";
+  if (content.some((node) => node.type === "mention")) {
+    return "@упоминание";
+  }
+
+  return attachmentPreviewLabel(attachments) || "Вложение";
 }
 
 export function groupReactions(
@@ -77,6 +95,7 @@ export function toMessageDto(message: MessageWithRelations, viewerId: string): M
     type: message.type,
     content,
     contentText: deleted ? "" : message.contentText,
+    attachments: deleted ? [] : message.attachments.map(toAttachmentDto),
     clientId: message.clientId,
     createdAt: message.createdAt.toISOString(),
     editedAt: message.editedAt?.toISOString() ?? null,
@@ -93,6 +112,7 @@ export function toMessageDto(message: MessageWithRelations, viewerId: string): M
             ? "Сообщение удалено"
             : replyPreview(
                 parseMessageContent(message.replyTo.contentJson, message.replyTo.contentText),
+                message.replyTo.attachments,
               ),
           deleted: Boolean(message.replyTo.deletedAt),
         }

@@ -1,6 +1,7 @@
 import type { Prisma } from "@pear/db";
-import { messagePreview, type MessageContent } from "@pear/shared";
+import { attachmentPreviewLabel, messagePreview, type MessageContent } from "@pear/shared";
 
+import { attachmentSelect } from "./media-dto";
 import { messageAuthorSelect, parseMessageContent } from "./message-dto";
 
 export const chatMemberUserSelect = {
@@ -21,7 +22,10 @@ export const chatDetailInclude = {
     where: { deletedAt: null },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     take: 1,
-    include: { author: { select: messageAuthorSelect } },
+    include: {
+      author: { select: messageAuthorSelect },
+      attachments: { where: { status: "READY" }, select: attachmentSelect },
+    },
   },
 } satisfies Prisma.ChatInclude;
 
@@ -77,13 +81,20 @@ export function memberDisplayName(user: {
   return user.displayName ?? user.name ?? user.username ?? "Участник";
 }
 
-function lastMessagePreview(content: MessageContent): string {
+function lastMessagePreview(
+  content: MessageContent,
+  attachments: readonly { kind: "IMAGE" | "VIDEO" | "AUDIO" | "VOICE" | "FILE" }[],
+): string {
   const text = messagePreview(content, 140);
   if (text) {
     return text;
   }
 
-  return content.some((node) => node.type === "mention") ? "@упоминание" : "Вложение";
+  if (content.some((node) => node.type === "mention")) {
+    return "@упоминание";
+  }
+
+  return attachmentPreviewLabel(attachments) || "Вложение";
 }
 
 export function toChatMemberDto(member: ChatWithDetail["members"][number]): ChatMemberDto {
@@ -137,7 +148,10 @@ export function toChatSummary(
           id: latest.id,
           preview: latest.deletedAt
             ? "Сообщение удалено"
-            : lastMessagePreview(parseMessageContent(latest.contentJson, latest.contentText)),
+            : lastMessagePreview(
+                parseMessageContent(latest.contentJson, latest.contentText),
+                latest.attachments,
+              ),
           authorId: latest.authorId,
           authorName: memberDisplayName(latest.author),
           createdAt: latest.createdAt.toISOString(),
