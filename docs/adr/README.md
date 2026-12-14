@@ -11,3 +11,4 @@
 | [0005](./0005-minio-legacy-image.md)        | MinIO из Bitnami Legacy для dev и CI         |
 | [0006](./0006-invite-only-registration.md)  | Регистрация только по инвайтам через хуки    |
 | [0007](./0007-message-core-and-realtime.md) | AST сообщений, идемпотентность и realtime    |
+| [0008](./0008-media-pipeline.md)            | Presigned upload и обработка медиа           |
