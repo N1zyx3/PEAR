@@ -6,6 +6,7 @@ import {
   messageContentSchema,
   messageContentToText,
   messagePreview,
+  messageSendInputSchema,
   type MessageContent,
 } from "./messages";
 
@@ -57,6 +58,28 @@ describe("message AST", () => {
       { type: "USER", userId: "0198f0f0-0000-7000-8000-000000000001" },
       { type: "HERE" },
     ]);
+  });
+
+  it("allows an attachment-only message", () => {
+    const result = messageSendInputSchema.safeParse({
+      chatId: "0198f0f0-0000-7000-8000-000000000001",
+      clientId: "client-12345678",
+      content: [],
+      attachmentIds: ["0198f0f0-0000-7000-8000-000000000002"],
+    });
+
+    expect(result.success).toBe(true);
+  });
+
+  it("rejects an empty message without attachments", () => {
+    const result = messageSendInputSchema.safeParse({
+      chatId: "0198f0f0-0000-7000-8000-000000000001",
+      clientId: "client-12345678",
+      content: [],
+      attachmentIds: [],
+    });
+
+    expect(result.success).toBe(false);
   });
 
   it("builds a single-line preview", () => {

@@ -1,3 +1,4 @@
+import type { MessageAttachmentDto } from "./media";
 import type { MessageContent } from "./messages";
 
 /** Redis channel shared by the web app, worker and realtime service. */
@@ -46,6 +47,7 @@ export interface MessageDto {
   type: "TEXT" | "SYSTEM" | "SLIDES" | "POLL" | "REMINDER";
   content: MessageContent;
   contentText: string;
+  attachments: MessageAttachmentDto[];
   clientId: string | null;
   createdAt: string;
   editedAt: string | null;

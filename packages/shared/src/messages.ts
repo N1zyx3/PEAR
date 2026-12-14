@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { mediaAttachmentIdsSchema } from "./media";
+
 /**
  * Message bodies are stored as a structured AST instead of raw HTML. The
  * server derives plain text (for search and previews) and mention rows from
@@ -62,26 +64,31 @@ export function normalizeContentText(value: string): string {
     .trim();
 }
 
-function contentIssue(content: MessageContentNode[]): boolean {
+function contentLimitIssue(content: MessageContentNode[]): boolean {
   const total = content.reduce(
     (sum, node) => sum + (node.type === "text" ? node.text.length : 0),
     0,
   );
 
-  return (
-    content.length === 0 ||
-    content.length > MAX_MESSAGE_NODES ||
-    total > MAX_MESSAGE_TEXT_LENGTH ||
-    !content.some((node) => node.type === "mention" || node.text.trim().length > 0)
-  );
+  return content.length > MAX_MESSAGE_NODES || total > MAX_MESSAGE_TEXT_LENGTH;
 }
 
-export const messageContentSchema = z
+/** True when there is at least one mention or some non-whitespace text. */
+export function hasMessageContent(content: readonly MessageContentNode[]): boolean {
+  return content.some((node) => node.type === "mention" || node.text.trim().length > 0);
+}
+
+export const messageContentArraySchema = z
   .array(messageContentNodeSchema)
   .max(MAX_MESSAGE_NODES, "Слишком много фрагментов в сообщении")
-  .refine((content) => !contentIssue(content), {
-    message: `Сообщение не должно быть пустым и длиннее ${MAX_MESSAGE_TEXT_LENGTH} символов`,
+  .refine((content) => !contentLimitIssue(content), {
+    message: `Сообщение не должно быть длиннее ${MAX_MESSAGE_TEXT_LENGTH} символов`,
   });
+
+export const messageContentSchema = messageContentArraySchema.refine(
+  (content) => hasMessageContent(content),
+  { message: "Сообщение не должно быть пустым" },
+);
 
 /** Plain text used for FTS, notifications and list previews. */
 export function messageContentToText(content: readonly MessageContentNode[]): string {
@@ -154,12 +161,31 @@ export const messageClientIdSchema = z
   .min(8, "clientId слишком короткий")
   .max(64, "clientId слишком длинный");
 
-export const messageSendInputSchema = z.object({
-  chatId: z.uuid(),
-  clientId: messageClientIdSchema,
-  content: messageContentSchema,
-  replyToId: z.uuid().nullable().optional(),
-});
+export const messageSendInputSchema = z
+  .object({
+    chatId: z.uuid(),
+    clientId: messageClientIdSchema,
+    content: messageContentArraySchema.default([]),
+    attachmentIds: mediaAttachmentIdsSchema,
+    replyToId: z.uuid().nullable().optional(),
+  })
+  .superRefine((input, ctx) => {
+    if (!hasMessageContent(input.content) && input.attachmentIds.length === 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["content"],
+        message: "Сообщение не должно быть пустым",
+      });
+    }
+
+    if (new Set(input.attachmentIds).size !== input.attachmentIds.length) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["attachmentIds"],
+        message: "Вложения не должны повторяться",
+      });
+    }
+  });
 
 export type MessageSendInput = z.infer<typeof messageSendInputSchema>;
 
