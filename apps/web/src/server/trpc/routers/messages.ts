@@ -9,6 +9,7 @@ import {
   messageIdInputSchema,
   messageListInputSchema,
   messagePinInputSchema,
+  messageRescheduleInputSchema,
   messageSendInputSchema,
   RealtimeEvent,
   reactionToggleInputSchema,
@@ -20,6 +21,7 @@ import {
 import { canReadChat, loadChat, requireChatMembership } from "../../chat-access";
 import { publishToRoom } from "../../events";
 import { messageInclude, toMessageDto, type MessageWithRelations } from "../../message-dto";
+import { fanOutMessageNotifications } from "../../notifications";
 import { decodeMessageCursor, encodeMessageCursor } from "../cursor";
 import { protectedProcedure, router } from "../trpc";
 
@@ -141,19 +143,29 @@ export const messagesRouter = router({
     }
 
     const cursor = decodeMessageCursor(input.cursor);
+    const visibility: Prisma.MessageWhereInput = {
+      chatId: chat.id,
+      // Scheduled messages stay hidden from everyone until the worker sends
+      // them; their author sees them in the normal timeline with a chip.
+      OR: [
+        { sentAt: { not: null } },
+        { authorId: userId, sentAt: null, scheduledFor: { not: null } },
+      ],
+    };
+
+    if (cursor) {
+      visibility.AND = [
+        {
+          OR: [
+            { createdAt: { lt: cursor.createdAt } },
+            { createdAt: cursor.createdAt, id: { lt: cursor.id } },
+          ],
+        },
+      ];
+    }
 
     const rows = await ctx.db.message.findMany({
-      where: {
-        chatId: chat.id,
-        ...(cursor
-          ? {
-              OR: [
-                { createdAt: { lt: cursor.createdAt } },
-                { createdAt: cursor.createdAt, id: { lt: cursor.id } },
-              ],
-            }
-          : {}),
-      },
+      where: visibility,
       include: messageInclude,
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: input.limit + 1,
@@ -181,6 +193,12 @@ export const messagesRouter = router({
     });
 
     if (existing) {
+      if (existing.chatId !== chat.id) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "clientId уже использован в другом чате",
+        });
+      }
       return toMessageDto(existing, userId);
     }
 
@@ -248,6 +266,16 @@ export const messagesRouter = router({
       content: input.content,
     });
 
+    const now = new Date();
+    const scheduledFor = input.scheduledFor ? new Date(input.scheduledFor) : null;
+    if (scheduledFor && scheduledFor.getTime() <= now.getTime() + 5_000) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "Время отложенной отправки уже прошло",
+      });
+    }
+    const isScheduled = scheduledFor !== null;
+
     const recipients = chat.members
       .map((member) => member.userId)
       .filter((memberId) => memberId !== userId);
@@ -262,7 +290,8 @@ export const messagesRouter = router({
           contentText,
           clientId: input.clientId,
           replyToId: input.replyToId ?? null,
-          sentAt: new Date(),
+          scheduledFor,
+          sentAt: isScheduled ? null : now,
           attachments:
             input.attachmentIds.length > 0
               ? { connect: input.attachmentIds.map((id) => ({ id })) }
@@ -271,6 +300,12 @@ export const messagesRouter = router({
         },
         include: messageInclude,
       });
+
+      if (isScheduled) {
+        // Scheduled messages become visible and unread only when the worker
+        // flips `sentAt`; the author sees them in their own timeline.
+        return created;
+      }
 
       await tx.chat.update({ where: { id: chat.id }, data: {} });
 
@@ -300,6 +335,12 @@ export const messagesRouter = router({
 
     const dto = toMessageDto(message as MessageWithRelations, userId);
 
+    if (isScheduled) {
+      // Only the author (all their tabs) should learn about a pending message.
+      await publishToRoom(userRoom(userId), RealtimeEvent.MessageNew, dto);
+      return dto;
+    }
+
     await publishToRoom(chatRoom(chat.id), RealtimeEvent.MessageNew, dto);
     await Promise.all(
       chat.members.map((member) =>
@@ -307,8 +348,109 @@ export const messagesRouter = router({
       ),
     );
 
+    await fanOutMessageNotifications({
+      db: ctx.db,
+      workspaceId: ctx.membership.workspaceId,
+      message: {
+        id: message.id,
+        chatId: chat.id,
+        authorId: userId,
+        replyToId: message.replyToId,
+        replyToAuthorId: message.replyTo?.authorId ?? null,
+        contentText,
+      },
+      chatType: chat.type,
+      mentions: mentionRows.map((row) => ({
+        type: row.type,
+        userId: row.userId ?? null,
+        roleId: row.roleId ?? null,
+      })),
+    });
+
     return dto;
   }),
+
+  reschedule: protectedProcedure
+    .input(messageRescheduleInputSchema)
+    .mutation(async ({ ctx, input }) => {
+      const userId = ctx.session.user.id;
+      const existing = await loadMessage(ctx.db, input.messageId);
+
+      if (existing.chat.workspaceId !== ctx.membership.workspaceId) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Сообщение не найдено" });
+      }
+
+      requireChatMembership(
+        await loadChat(ctx.db, existing.chatId, ctx.membership.workspaceId),
+        userId,
+      );
+
+      if (existing.authorId !== userId) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Можно менять только свои сообщения" });
+      }
+
+      if (existing.sentAt || !existing.scheduledFor || existing.deletedAt) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Сообщение уже отправлено или не является отложенным",
+        });
+      }
+
+      if (!input.scheduledFor) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Укажите новое время отправки" });
+      }
+
+      const scheduledFor = new Date(input.scheduledFor);
+      if (scheduledFor.getTime() <= Date.now() + 5_000) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Время отправки уже прошло" });
+      }
+
+      const updated = await ctx.db.message.update({
+        where: { id: existing.id },
+        data: { scheduledFor },
+        include: messageInclude,
+      });
+
+      const dto = toMessageDto(updated, userId);
+      await publishToRoom(userRoom(userId), RealtimeEvent.MessageUpdated, dto);
+
+      return dto;
+    }),
+
+  cancelScheduled: protectedProcedure
+    .input(messageIdInputSchema)
+    .mutation(async ({ ctx, input }) => {
+      const userId = ctx.session.user.id;
+      const existing = await loadMessage(ctx.db, input.messageId);
+
+      if (existing.chat.workspaceId !== ctx.membership.workspaceId) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Сообщение не найдено" });
+      }
+
+      requireChatMembership(
+        await loadChat(ctx.db, existing.chatId, ctx.membership.workspaceId),
+        userId,
+      );
+
+      if (existing.authorId !== userId) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Можно отменить только свои сообщения" });
+      }
+
+      if (existing.sentAt || !existing.scheduledFor) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Сообщение не является отложенным" });
+      }
+
+      await ctx.db.message.delete({ where: { id: existing.id } });
+
+      const deletedAt = new Date().toISOString();
+      await publishToRoom(userRoom(userId), RealtimeEvent.MessageDeleted, {
+        chatId: existing.chatId,
+        messageId: existing.id,
+        deletedAt,
+      });
+
+      return { messageId: existing.id, deletedAt };
+    }),
 
   edit: protectedProcedure.input(messageEditInputSchema).mutation(async ({ ctx, input }) => {
     const userId = ctx.session.user.id;
@@ -358,7 +500,11 @@ export const messagesRouter = router({
     });
 
     const dto = toMessageDto(message as MessageWithRelations, userId);
-    await publishToRoom(chatRoom(existing.chatId), RealtimeEvent.MessageUpdated, dto);
+    await publishToRoom(
+      existing.sentAt ? chatRoom(existing.chatId) : userRoom(userId),
+      RealtimeEvent.MessageUpdated,
+      dto,
+    );
 
     return dto;
   }),
@@ -380,6 +526,13 @@ export const messagesRouter = router({
       throw new TRPCError({ code: "FORBIDDEN", message: "Нельзя удалить это сообщение" });
     }
 
+    if (!existing.sentAt && !existing.deletedAt && existing.authorId !== userId) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "Отложенное сообщение может удалить только автор",
+      });
+    }
+
     const deletedAt = existing.deletedAt ?? new Date();
     if (!existing.deletedAt) {
       await ctx.db.message.update({
@@ -387,11 +540,15 @@ export const messagesRouter = router({
         data: { deletedAt, pinnedAt: null },
       });
 
-      await publishToRoom(chatRoom(existing.chatId), RealtimeEvent.MessageDeleted, {
-        chatId: existing.chatId,
-        messageId: existing.id,
-        deletedAt: deletedAt.toISOString(),
-      });
+      await publishToRoom(
+        existing.sentAt ? chatRoom(existing.chatId) : userRoom(userId),
+        RealtimeEvent.MessageDeleted,
+        {
+          chatId: existing.chatId,
+          messageId: existing.id,
+          deletedAt: deletedAt.toISOString(),
+        },
+      );
     }
 
     return { messageId: existing.id, deletedAt: deletedAt.toISOString() };
@@ -416,6 +573,13 @@ export const messagesRouter = router({
 
     if (existing.deletedAt) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "Нельзя закрепить удалённое сообщение" });
+    }
+
+    if (!existing.sentAt) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "Нельзя закрепить отложенное сообщение",
+      });
     }
 
     const message = await ctx.db.message.update({
@@ -445,6 +609,13 @@ export const messagesRouter = router({
 
     if (existing.deletedAt) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "Сообщение удалено" });
+    }
+
+    if (!existing.sentAt) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "Нельзя реагировать на отложенное сообщение",
+      });
     }
 
     await ctx.db.$transaction(async (tx) => {
@@ -526,6 +697,7 @@ export const messagesRouter = router({
       Prisma.sql`c."workspaceId" = ${workspaceId}`,
       Prisma.sql`m."deletedAt" IS NULL`,
       Prisma.sql`m."chatId" IN (${Prisma.join(chatIds)})`,
+      Prisma.sql`(m."sentAt" IS NOT NULL OR (m."authorId" = ${userId} AND m."scheduledFor" IS NOT NULL))`,
       Prisma.sql`to_tsvector('russian', m."contentText") @@ plainto_tsquery('russian', ${input.query})`,
     ];
 

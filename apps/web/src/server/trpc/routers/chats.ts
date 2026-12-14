@@ -5,6 +5,7 @@ import {
   chatListInputSchema,
   chatMarkReadInputSchema,
   chatMemberInputSchema,
+  chatNotificationLevelInputSchema,
   chatOpenDmInputSchema,
   chatRoom,
   chatUpdateInputSchema,
@@ -160,6 +161,7 @@ export const chatsRouter = router({
         canManage: chat.type !== "DM" && (manager || workspaceManager),
         canPin: hasPermission(ctx.actor, "pin_messages"),
       },
+      notificationLevel: membership?.notificationLevel ?? null,
       pinned: pinned.map((message) => ({
         id: message.id,
         preview: message.contentText.slice(0, 140),
@@ -574,6 +576,11 @@ export const chatsRouter = router({
         },
         update: { lastReadAt: message.createdAt, unreadCount: newer },
       }),
+      // Reading a chat clears its in-app notifications as well.
+      ctx.db.notification.updateMany({
+        where: { userId, chatId: input.chatId, readAt: null },
+        data: { readAt: new Date() },
+      }),
     ]);
 
     await publishToRoom(chatRoom(input.chatId), RealtimeEvent.ChatRead, {
@@ -585,4 +592,25 @@ export const chatsRouter = router({
 
     return { lastReadAt: message.createdAt.toISOString(), unreadCount: newer };
   }),
+
+  setNotificationLevel: protectedProcedure
+    .input(chatNotificationLevelInputSchema)
+    .mutation(async ({ ctx, input }) => {
+      const userId = ctx.session.user.id;
+      const membership = await ctx.db.chatMember.findUnique({
+        where: { chatId_userId: { chatId: input.chatId, userId } },
+        include: { chat: { select: { workspaceId: true } } },
+      });
+
+      if (!membership || membership.chat.workspaceId !== ctx.membership.workspaceId) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Вы не состоите в этом чате" });
+      }
+
+      await ctx.db.chatMember.update({
+        where: { chatId_userId: { chatId: input.chatId, userId } },
+        data: { notificationLevel: input.level },
+      });
+
+      return { level: input.level };
+    }),
 });

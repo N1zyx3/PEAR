@@ -40,3 +40,25 @@ export async function publishRealtime<T>(envelope: RealtimeEnvelope<T>): Promise
 export function publishToRoom<T>(room: string, event: RealtimeEnvelope<T>["event"], payload: T) {
   return publishRealtime({ room, event, payload });
 }
+
+/**
+ * Realtime keeps online users in a Redis set per workspace. The web process
+ * reads it for `@here` fan-out; a Redis outage simply yields an empty set.
+ */
+export async function getOnlineUserIds(workspaceId: string): Promise<Set<string>> {
+  try {
+    const ids = await getPublisher().smembers(`presence:${workspaceId}`);
+    return new Set(ids);
+  } catch (error) {
+    console.error("[presence] failed to read online users", error);
+    return new Set();
+  }
+}
+
+export async function isUserOnline(workspaceId: string, userId: string): Promise<boolean> {
+  try {
+    return (await getPublisher().sismember(`presence:${workspaceId}`, userId)) === 1;
+  } catch {
+    return false;
+  }
+}

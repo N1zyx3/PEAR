@@ -4,8 +4,10 @@ import { invitesRouter } from "./invites";
 import { mediaRouter } from "./media";
 import { membersRouter } from "./members";
 import { messagesRouter } from "./messages";
+import { notificationsRouter } from "./notifications";
 import { profileRouter } from "./profile";
 import { realtimeRouter } from "./realtime";
+import { remindersRouter } from "./reminders";
 import { rolesRouter } from "./roles";
 import { workspaceRouter } from "./workspace";
 import { router } from "../trpc";
@@ -21,6 +23,8 @@ export const appRouter = router({
   messages: messagesRouter,
   media: mediaRouter,
   realtime: realtimeRouter,
+  notifications: notificationsRouter,
+  reminders: remindersRouter,
 });
 
 export type AppRouter = typeof appRouter;

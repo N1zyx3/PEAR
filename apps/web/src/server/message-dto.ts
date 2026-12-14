@@ -101,6 +101,8 @@ export function toMessageDto(message: MessageWithRelations, viewerId: string): M
     editedAt: message.editedAt?.toISOString() ?? null,
     deletedAt: message.deletedAt?.toISOString() ?? null,
     pinnedAt: message.pinnedAt?.toISOString() ?? null,
+    scheduledFor: message.scheduledFor?.toISOString() ?? null,
+    sentAt: message.sentAt?.toISOString() ?? null,
     author: message.author,
     replyTo: message.replyTo
       ? {
