@@ -210,7 +210,7 @@ model Chat {
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
-  workspace     Workspace?         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  workspace     Workspace?        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   members       ChatMember[]
   messages      Message[]
   overrides     ChannelOverride[]
@@ -271,18 +271,18 @@ model Message {
   scheduledFor DateTime?
   sentAt       DateTime?
 
-  chat        Chat         @relation(fields: [chatId], references: [id], onDelete: Cascade)
-  author      User         @relation(fields: [authorId], references: [id], onDelete: Restrict)
-  replyTo     Message?     @relation("MessageReplies", fields: [replyToId], references: [id], onDelete: SetNull)
-  replies     Message[]    @relation("MessageReplies")
-  attachments Attachment[]
-  reactions   Reaction[]
-  mentions    Mention[]
-  readBy      ChatMember[] @relation("LastReadMessage")
+  chat          Chat           @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  author        User           @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  replyTo       Message?       @relation("MessageReplies", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies       Message[]      @relation("MessageReplies")
+  attachments   Attachment[]
+  reactions     Reaction[]
+  mentions      Mention[]
+  readBy        ChatMember[]   @relation("LastReadMessage")
   notifications Notification[]
-  reminders   Reminder[]
-  poll        Poll?
-  slideDeck   SlideDeck?
+  reminders     Reminder[]
+  poll          Poll?
+  slideDeck     SlideDeck?
 
   @@unique([authorId, clientId])
   @@index([chatId, createdAt(sort: Desc), id])
@@ -298,6 +298,7 @@ model Attachment {
   messageId    String?
   kind         AttachmentKind
   mime         String
+  fileName     String?
   size         Int
   width        Int?
   height       Int?
@@ -354,7 +355,7 @@ model ReadState {
   chatId      String
   userId      String
   lastReadAt  DateTime?
-  unreadCount Int      @default(0)
+  unreadCount Int       @default(0)
 
   chat Chat @relation(fields: [chatId], references: [id], onDelete: Cascade)
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
