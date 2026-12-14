@@ -36,6 +36,20 @@ export const serverEnvSchema = z
     S3_ACCESS_KEY: z.string().min(1).default("pear"),
     S3_SECRET_KEY: z.string().min(1).default("pear-dev-secret"),
 
+    MEDIA_MAX_IMAGE_MB: z.coerce.number().int().min(1).max(2048).default(20),
+    MEDIA_MAX_VIDEO_MB: z.coerce.number().int().min(1).max(4096).default(250),
+    MEDIA_MAX_AUDIO_MB: z.coerce.number().int().min(1).max(2048).default(50),
+    MEDIA_MAX_VOICE_MB: z.coerce.number().int().min(1).max(2048).default(50),
+    MEDIA_MAX_FILE_MB: z.coerce.number().int().min(1).max(4096).default(100),
+    MEDIA_PRESIGN_TTL_SECONDS: z.coerce.number().int().min(60).max(86_400).default(900),
+    MEDIA_ORPHAN_TTL_HOURS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(24 * 30)
+      .default(24),
+    MEDIA_CLEANUP_SECRET: z.string().min(16).optional(),
+
     LOG_LEVEL: logLevelSchema.default("info"),
 
     // Set by Next.js during `next build`; lets the build run with local

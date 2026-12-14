@@ -17,7 +17,16 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   transpilePackages: ["@pear/db", "@pear/shared"],
   outputFileTracingRoot: workspaceRoot,
-  serverExternalPackages: ["@prisma/adapter-pg", "@prisma/client", "ioredis", "pg"],
+  serverExternalPackages: [
+    "@prisma/adapter-pg",
+    "@prisma/client",
+    "ffmpeg-static",
+    "file-type",
+    "ioredis",
+    "music-metadata",
+    "pg",
+    "sharp",
+  ],
   turbopack: {
     root: workspaceRoot,
     rules: {

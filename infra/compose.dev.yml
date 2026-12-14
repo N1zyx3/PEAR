@@ -37,6 +37,8 @@ services:
     environment:
       MINIO_ROOT_USER: pear
       MINIO_ROOT_PASSWORD: pear-dev-secret
+      # Allow browser presigned PUTs directly to the media endpoint.
+      MINIO_API_CORS_ALLOW_ORIGIN: http://localhost:3000,http://127.0.0.1:3000
     ports:
       - "9000:9000"
       - "9001:9001"

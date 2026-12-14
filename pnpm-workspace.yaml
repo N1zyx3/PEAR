@@ -6,6 +6,7 @@ allowBuilds:
   "@prisma/engines": true
   "@tailwindcss/oxide": true
   esbuild: true
+  ffmpeg-static: true
   prisma: true
   sharp: true
 
