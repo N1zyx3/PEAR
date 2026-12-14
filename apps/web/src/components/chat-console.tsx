@@ -1,7 +1,13 @@
 "use client";
 
 import {
+  attachmentPreviewLabel,
+  formatMediaSize,
+  inferMediaKind,
+  MEDIA_SIZE_LIMITS,
   messagePreview,
+  type MediaKind,
+  type MessageAttachmentDto,
   type MessageContent,
   type MessageContentNode,
   type Permission,
@@ -10,6 +16,7 @@ import {
 import type { inferRouterOutputs } from "@trpc/server";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
+import { MessageAttachments } from "@/components/media-attachments";
 import { useRealtime } from "@/components/realtime-provider";
 import { trpc } from "@/lib/trpc";
 import type { AppRouter } from "@/server/trpc/routers";
@@ -23,6 +30,47 @@ type SearchResult = RouterOutputs["messages"]["search"]["items"][number];
 
 const PAGE_SIZE = 50;
 const REACTION_SET = ["👍", "🔥", "🍐", "❤️", "😄", "👀"] as const;
+
+interface UploadTask {
+  localId: string;
+  fileName: string;
+  kind: MediaKind;
+  size: number;
+  status: "uploading" | "processing" | "ready" | "error";
+  progress: number;
+  attachmentId?: string;
+  attachment?: MessageAttachmentDto;
+  error?: string;
+}
+
+function uploadFileWithProgress(
+  url: string,
+  file: File,
+  headers: Record<string, string>,
+  onProgress: (value: number) => void,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open("PUT", url);
+    for (const [name, value] of Object.entries(headers)) {
+      request.setRequestHeader(name, value);
+    }
+    request.upload.onprogress = (event) => {
+      if (event.lengthComputable) {
+        onProgress(Math.round((event.loaded / event.total) * 100));
+      }
+    };
+    request.onload = () => {
+      if (request.status >= 200 && request.status < 300) {
+        resolve();
+      } else {
+        reject(new Error(`Хранилище ответило HTTP ${request.status}`));
+      }
+    };
+    request.onerror = () => reject(new Error("Не удалось загрузить файл в хранилище"));
+    request.send(file);
+  });
+}
 
 const fieldClass =
   "w-full border border-olive-700 bg-olive-950/70 px-3 py-2 font-mono text-sm text-paper outline-none transition-colors placeholder:text-paper-dim/50 focus:border-phosphor/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-phosphor";
@@ -125,6 +173,10 @@ function MessageContentBody({
   members: readonly ChatDetail["chat"]["members"][number][];
   roles: readonly { id: string; name: string }[];
 }) {
+  if (content.length === 0) {
+    return null;
+  }
+
   return (
     <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-paper">
       {content.map((node, index) =>
@@ -393,7 +445,8 @@ function SearchResults({
           <span className="line-clamp-2 text-xs leading-relaxed text-paper">
             {result.message.deletedAt
               ? "Сообщение удалено"
-              : messagePreview(result.message.content, 120)}
+              : messagePreview(result.message.content, 120) ||
+                attachmentPreviewLabel(result.message.attachments)}
           </span>
         </button>
       ))}
@@ -613,7 +666,21 @@ function ChatPanel({
   const members = useMemo(() => detail.data?.chat.members ?? [], [detail.data]);
   const roles = detail.data?.roles ?? [];
   const canSend = detail.data?.permissions.canSend ?? false;
+  const canAttach = detail.data?.permissions.canAttach ?? false;
   const canPin = detail.data?.permissions.canPin ?? false;
+
+  const [uploads, setUploads] = useState<UploadTask[]>([]);
+  const [recording, setRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recordChunks = useRef<Blob[]>([]);
+  const recordStream = useRef<MediaStream | null>(null);
+  const recordTimer = useRef<number | null>(null);
+
+  const createUpload = trpc.media.createUpload.useMutation();
+  const completeUpload = trpc.media.completeUpload.useMutation();
+  const cancelUpload = trpc.media.cancelUpload.useMutation();
 
   const markRead = trpc.chats.markRead.useMutation({
     onSuccess: async () => {
@@ -709,6 +776,7 @@ function ChatPanel({
                     deletedAt: payload.deletedAt,
                     content: [],
                     contentText: "",
+                    attachments: [],
                     reactions: [],
                   }
                 : item,
@@ -803,6 +871,162 @@ function ChatPanel({
     };
   }, [socket, chat.id, currentUser.id, utils]);
 
+  async function uploadFile(file: File, kind: MediaKind = inferMediaKind(file.type)) {
+    const localId = crypto.randomUUID();
+    const limit = MEDIA_SIZE_LIMITS[kind];
+
+    setUploads((current) => [
+      ...current,
+      {
+        localId,
+        fileName: file.name || "вложение",
+        kind,
+        size: file.size,
+        status: "uploading",
+        progress: 0,
+      },
+    ]);
+
+    if (file.size > limit) {
+      setUploads((current) =>
+        current.map((task) =>
+          task.localId === localId
+            ? {
+                ...task,
+                status: "error",
+                error: `Файл больше ${Math.round(limit / 1024 / 1024)} МБ`,
+              }
+            : task,
+        ),
+      );
+      return;
+    }
+
+    let attachmentId: string | undefined;
+
+    try {
+      const ticket = await createUpload.mutateAsync({
+        chatId: chat.id,
+        kind,
+        mime: file.type || "application/octet-stream",
+        size: file.size,
+        fileName: file.name || undefined,
+      });
+      attachmentId = ticket.attachmentId;
+
+      setUploads((current) =>
+        current.map((task) => (task.localId === localId ? { ...task, attachmentId } : task)),
+      );
+
+      await uploadFileWithProgress(ticket.uploadUrl, file, ticket.headers, (progress) => {
+        setUploads((current) =>
+          current.map((task) => (task.localId === localId ? { ...task, progress } : task)),
+        );
+      });
+
+      setUploads((current) =>
+        current.map((task) =>
+          task.localId === localId ? { ...task, status: "processing", progress: 100 } : task,
+        ),
+      );
+
+      const attachment = await completeUpload.mutateAsync({ attachmentId });
+      setUploads((current) =>
+        current.map((task) =>
+          task.localId === localId ? { ...task, status: "ready", attachment } : task,
+        ),
+      );
+    } catch (uploadError) {
+      if (attachmentId) {
+        void cancelUpload.mutateAsync({ attachmentId }).catch(() => undefined);
+      }
+      setUploads((current) =>
+        current.map((task) =>
+          task.localId === localId
+            ? {
+                ...task,
+                status: "error",
+                error: uploadError instanceof Error ? uploadError.message : "Не удалось загрузить",
+              }
+            : task,
+        ),
+      );
+    }
+  }
+
+  function removeUpload(task: UploadTask) {
+    if (task.attachmentId) {
+      void cancelUpload.mutateAsync({ attachmentId: task.attachmentId }).catch(() => undefined);
+    }
+    setUploads((current) => current.filter((item) => item.localId !== task.localId));
+  }
+
+  function stopRecording() {
+    recorderRef.current?.stop();
+  }
+
+  async function startRecording() {
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setError("Запись голоса не поддерживается этим браузером");
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const preferred = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg"].find(
+        (mime) => MediaRecorder.isTypeSupported(mime),
+      );
+      const recorder = new MediaRecorder(stream, preferred ? { mimeType: preferred } : undefined);
+      recordChunks.current = [];
+      recordStream.current = stream;
+      recorderRef.current = recorder;
+      setRecordSeconds(0);
+      setRecording(true);
+
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) {
+          recordChunks.current.push(event.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        if (recordTimer.current) {
+          window.clearInterval(recordTimer.current);
+          recordTimer.current = null;
+        }
+        recordStream.current?.getTracks().forEach((track) => track.stop());
+        recordStream.current = null;
+        recorderRef.current = null;
+        setRecording(false);
+
+        const type = recorder.mimeType || "audio/webm";
+        const blob = new Blob(recordChunks.current, { type });
+        recordChunks.current = [];
+
+        if (blob.size > 0) {
+          const extension = type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm";
+          const file = new File([blob], `voice-${Date.now()}.${extension}`, { type });
+          void uploadFile(file, "VOICE");
+        }
+      };
+
+      recorder.start();
+      recordTimer.current = window.setInterval(() => setRecordSeconds((value) => value + 1), 1000);
+    } catch {
+      setError("Не удалось получить доступ к микрофону");
+    }
+  }
+
+  useEffect(() => {
+    return () => {
+      if (recordTimer.current) {
+        window.clearInterval(recordTimer.current);
+      }
+      recordStream.current?.getTracks().forEach((track) => track.stop());
+      recorderRef.current?.stop();
+    };
+  }, []);
+
   const send = trpc.messages.send.useMutation({
     onMutate: (input) => {
       setError(null);
@@ -811,8 +1035,13 @@ function ChatPanel({
         chatId: chat.id,
         authorId: currentUser.id,
         type: "TEXT",
-        content: input.content,
-        contentText: messagePreview(input.content, 8_000),
+        content: input.content ?? [],
+        contentText: messagePreview(input.content ?? [], 8_000),
+        attachments: uploads.flatMap((task) =>
+          task.attachment && (input.attachmentIds ?? []).includes(task.attachment.id)
+            ? [task.attachment]
+            : [],
+        ),
         clientId: input.clientId,
         createdAt: new Date().toISOString(),
         editedAt: null,
@@ -877,6 +1106,7 @@ function ChatPanel({
       });
       setText("");
       setReplyTo(null);
+      setUploads([]);
       lastMarked.current = null;
       void utils.chats.list.invalidate();
     },
@@ -963,11 +1193,18 @@ function ChatPanel({
 
   function submit() {
     const value = text.trim();
-    if (!value) {
+    const readyAttachments = uploads.flatMap((task) =>
+      task.status === "ready" && task.attachment ? [task.attachment] : [],
+    );
+
+    if (!value && readyAttachments.length === 0) {
       return;
     }
 
     if (editing) {
+      if (!value) {
+        return;
+      }
       edit.mutate({ messageId: editing.id, content: buildContent(value, members) });
       return;
     }
@@ -975,7 +1212,8 @@ function ChatPanel({
     send.mutate({
       chatId: chat.id,
       clientId: crypto.randomUUID(),
-      content: buildContent(value, members),
+      content: value ? buildContent(value, members) : [],
+      attachmentIds: readyAttachments.map((attachment) => attachment.id),
       replyToId: replyTo?.id ?? null,
     });
   }
@@ -1186,6 +1424,55 @@ function ChatPanel({
                 </div>
               ) : null}
 
+              {uploads.length > 0 ? (
+                <div className="mb-2 flex flex-wrap gap-1.5">
+                  {uploads.map((task) => (
+                    <div
+                      className={
+                        task.status === "error"
+                          ? "flex items-center gap-2 border border-rust/60 bg-rust/10 px-2 py-1"
+                          : "flex items-center gap-2 border border-olive-700 bg-olive-900/60 px-2 py-1"
+                      }
+                      key={task.localId}
+                    >
+                      {task.attachment?.kind === "IMAGE" ? (
+                        <img
+                          alt=""
+                          className="size-8 border border-olive-700 object-cover"
+                          src={task.attachment.thumbnailUrl ?? task.attachment.url}
+                        />
+                      ) : (
+                        <span className="grid size-8 place-items-center border border-olive-700 font-mono text-[9px] text-phosphor">
+                          {task.kind}
+                        </span>
+                      )}
+                      <span className="min-w-0">
+                        <span className="block max-w-40 truncate text-[11px] text-paper">
+                          {task.fileName}
+                        </span>
+                        <span className="block font-mono text-[9px] text-paper-dim">
+                          {task.status === "uploading"
+                            ? `${task.progress}%`
+                            : task.status === "processing"
+                              ? "обработка…"
+                              : task.status === "ready"
+                                ? formatMediaSize(task.size)
+                                : (task.error ?? "ошибка")}
+                        </span>
+                      </span>
+                      <button
+                        aria-label="Убрать вложение"
+                        className="px-1 font-mono text-[10px] text-paper-dim hover:text-rust"
+                        onClick={() => removeUpload(task)}
+                        type="button"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+
               {suggestions.length > 0 ? (
                 <div className="mb-2 flex flex-wrap gap-1">
                   {suggestions.map((member) => (
@@ -1201,7 +1488,43 @@ function ChatPanel({
                 </div>
               ) : null}
 
+              <input
+                className="hidden"
+                multiple
+                onChange={(event) => {
+                  const files = Array.from(event.target.files ?? []);
+                  event.target.value = "";
+                  for (const file of files) {
+                    void uploadFile(file);
+                  }
+                }}
+                ref={fileInputRef}
+                type="file"
+              />
+
               <div className="flex items-end gap-2">
+                <div className="flex shrink-0 flex-col gap-1">
+                  <button
+                    aria-label="Прикрепить файл"
+                    className={ghostButtonClass}
+                    disabled={!canAttach || !canSend || send.isPending || Boolean(editing)}
+                    onClick={() => fileInputRef.current?.click()}
+                    title="Прикрепить файл"
+                    type="button"
+                  >
+                    Файл
+                  </button>
+                  <button
+                    aria-label={recording ? "Остановить запись" : "Записать голосовое"}
+                    className={recording ? dangerButtonClass : ghostButtonClass}
+                    disabled={!canAttach || !canSend || send.isPending || Boolean(editing)}
+                    onClick={() => (recording ? stopRecording() : void startRecording())}
+                    title={recording ? "Остановить запись" : "Голосовое сообщение"}
+                    type="button"
+                  >
+                    {recording ? `■ ${recordSeconds}с` : "Голос"}
+                  </button>
+                </div>
                 <textarea
                   aria-label="Текст сообщения"
                   className={`${fieldClass} min-h-11 max-h-40 resize-y`}
@@ -1227,7 +1550,11 @@ function ChatPanel({
                 />
                 <button
                   className={buttonClass}
-                  disabled={!canSend || send.isPending || text.trim().length === 0}
+                  disabled={
+                    !canSend ||
+                    send.isPending ||
+                    (text.trim().length === 0 && !uploads.some((task) => task.status === "ready"))
+                  }
                   onClick={submit}
                   type="button"
                 >
@@ -1358,7 +1685,10 @@ function MessageRow({
         {deleted ? (
           <p className="text-sm italic text-paper-dim/70">Сообщение удалено</p>
         ) : (
-          <MessageContentBody content={message.content} members={members} roles={roles} />
+          <>
+            <MessageAttachments attachments={message.attachments} />
+            <MessageContentBody content={message.content} members={members} roles={roles} />
+          </>
         )}
       </div>
 
