@@ -24,6 +24,7 @@ import {
   type ChatWithDetail,
 } from "../../chat-dto";
 import { publishToRoom } from "../../events";
+import { messageAuthorSelect } from "../../message-dto";
 import { protectedProcedure, router } from "../trpc";
 
 async function findChat(
@@ -136,7 +137,13 @@ export const chatsRouter = router({
         where: { chatId: chat.id, pinnedAt: { not: null }, deletedAt: null },
         orderBy: { pinnedAt: "desc" },
         take: 20,
-        select: { id: true, contentText: true, pinnedAt: true },
+        select: {
+          id: true,
+          contentText: true,
+          pinnedAt: true,
+          type: true,
+          author: { select: messageAuthorSelect },
+        },
       }),
       ctx.db.role.findMany({
         where: { workspaceId: ctx.membership.workspaceId },
@@ -160,11 +167,14 @@ export const chatsRouter = router({
         canAttach: Boolean(membership) && hasPermission(ctx.actor, "attach_files"),
         canManage: chat.type !== "DM" && (manager || workspaceManager),
         canPin: hasPermission(ctx.actor, "pin_messages"),
+        canManageMessages: hasPermission(ctx.actor, "manage_messages"),
       },
       notificationLevel: membership?.notificationLevel ?? null,
       pinned: pinned.map((message) => ({
         id: message.id,
         preview: message.contentText.slice(0, 140),
+        type: message.type,
+        authorName: message.author.displayName ?? message.author.name ?? "Участник",
         pinnedAt: message.pinnedAt?.toISOString() ?? null,
       })),
       roles,

@@ -284,12 +284,15 @@ model Message {
   reminders     Reminder[]
   poll          Poll?
   slideDeck     SlideDeck?
+  linkPreviewId String?
+  linkPreview   LinkPreview?   @relation("MessageLinkPreview", fields: [linkPreviewId], references: [id], onDelete: SetNull)
 
   @@unique([authorId, clientId])
   @@index([chatId, createdAt(sort: Desc), id])
   @@index([chatId, pinnedAt])
   @@index([authorId, createdAt(sort: Desc)])
   @@index([scheduledFor])
+  @@index([linkPreviewId])
   @@map("messages")
 }
 
@@ -314,6 +317,7 @@ model Attachment {
 
   uploader User     @relation(fields: [uploaderId], references: [id], onDelete: Cascade)
   message  Message? @relation(fields: [messageId], references: [id], onDelete: SetNull)
+  slides   Slide[]  @relation("SlideAttachment")
 
   @@index([messageId])
   @@index([status, createdAt])
@@ -447,6 +451,7 @@ model Poll {
   question  String
   multi     Boolean   @default(false)
   closesAt  DateTime?
+  closedAt  DateTime?
   createdAt DateTime  @default(now())
 
   message Message      @relation(fields: [messageId], references: [id], onDelete: Cascade)
@@ -494,30 +499,38 @@ model SlideDeck {
 }
 
 model Slide {
-  id       String  @id @default(uuid(7))
-  deckId   String
-  position Int
-  imageKey String
-  caption  String?
+  id           String  @id @default(uuid(7))
+  deckId       String
+  position     Int
+  attachmentId String  @unique
+  caption      String?
 
-  deck SlideDeck @relation(fields: [deckId], references: [id], onDelete: Cascade)
+  deck       SlideDeck  @relation(fields: [deckId], references: [id], onDelete: Cascade)
+  attachment Attachment @relation("SlideAttachment", fields: [attachmentId], references: [id], onDelete: Cascade)
 
   @@unique([deckId, position])
   @@map("slides")
 }
 
 model LinkPreview {
-  id          String   @id @default(uuid(7))
-  urlHash     String   @unique
+  id          String            @id @default(uuid(7))
+  urlHash     String            @unique
   url         String
   title       String?
   description String?
   imageKey    String?
+  imageMime   String?
   siteName    String?
-  fetchedAt   DateTime @default(now())
+  status      LinkPreviewStatus @default(PENDING)
+  attempts    Int               @default(0)
+  error       String?
+  fetchedAt   DateTime          @default(now())
   expiresAt   DateTime
 
+  messages Message[] @relation("MessageLinkPreview")
+
   @@index([expiresAt])
+  @@index([status, fetchedAt])
   @@map("link_previews")
 }
 
@@ -603,5 +616,11 @@ enum ReminderStatus {
   PENDING
   SENT
   CANCELLED
+  FAILED
+}
+
+enum LinkPreviewStatus {
+  PENDING
+  READY
   FAILED
 }

@@ -5,6 +5,7 @@ import { mediaRouter } from "./media";
 import { membersRouter } from "./members";
 import { messagesRouter } from "./messages";
 import { notificationsRouter } from "./notifications";
+import { pollsRouter } from "./polls";
 import { profileRouter } from "./profile";
 import { realtimeRouter } from "./realtime";
 import { remindersRouter } from "./reminders";
@@ -25,6 +26,7 @@ export const appRouter = router({
   realtime: realtimeRouter,
   notifications: notificationsRouter,
   reminders: remindersRouter,
+  polls: pollsRouter,
 });
 
 export type AppRouter = typeof appRouter;

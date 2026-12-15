@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { Prisma, type PrismaClient } from "@pear/db";
 import {
   chatRoom,
+  extractFirstUrl,
   extractMessageMentions,
   hasPermission,
   messageContentToText,
@@ -20,6 +21,7 @@ import {
 
 import { canReadChat, loadChat, requireChatMembership } from "../../chat-access";
 import { publishToRoom } from "../../events";
+import { queueLinkPreviewForMessage } from "../../link-previews";
 import { messageInclude, toMessageDto, type MessageWithRelations } from "../../message-dto";
 import { fanOutMessageNotifications } from "../../notifications";
 import { decodeMessageCursor, encodeMessageCursor } from "../cursor";
@@ -257,7 +259,46 @@ export const messagesRouter = router({
       }
     }
 
+    if (input.poll?.closesAt) {
+      if (new Date(input.poll.closesAt).getTime() <= Date.now()) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Опрос нельзя закрыть в прошлом",
+        });
+      }
+    }
+
+    const slideAttachmentIds = input.slideDeck?.slideAttachmentIds ?? [];
+    if (input.slideDeck && slideAttachmentIds.length > 0) {
+      if (!hasPermission(ctx.actor, "attach_files")) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Нет права прикреплять файлы" });
+      }
+
+      const slides = await ctx.db.attachment.findMany({
+        where: {
+          id: { in: slideAttachmentIds },
+          uploaderId: userId,
+          messageId: null,
+          status: "READY",
+          kind: "IMAGE",
+        },
+        select: { id: true },
+      });
+
+      if (slides.length !== slideAttachmentIds.length) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Каждый слайд должен быть готовым изображением",
+        });
+      }
+    }
+
     const contentText = messageContentToText(input.content);
+    const fallbackPreview =
+      input.poll?.question ?? input.slideDeck?.title ?? (input.slideDeck ? "Слайд-колода" : "");
+    const storedText = contentText || fallbackPreview;
+    const messageType = input.poll ? "POLL" : input.slideDeck ? "SLIDES" : "TEXT";
+    const attachmentIdsToConnect = [...new Set([...input.attachmentIds, ...slideAttachmentIds])];
     const mentionRows = await validateMentions({
       db: ctx.db,
       workspaceId: ctx.membership.workspaceId,
@@ -285,17 +326,42 @@ export const messagesRouter = router({
         data: {
           chatId: chat.id,
           authorId: userId,
-          type: "TEXT",
+          type: messageType,
           contentJson: input.content as Prisma.InputJsonValue,
-          contentText,
+          contentText: storedText,
           clientId: input.clientId,
           replyToId: input.replyToId ?? null,
           scheduledFor,
           sentAt: isScheduled ? null : now,
           attachments:
-            input.attachmentIds.length > 0
-              ? { connect: input.attachmentIds.map((id) => ({ id })) }
+            attachmentIdsToConnect.length > 0
+              ? { connect: attachmentIdsToConnect.map((id) => ({ id })) }
               : undefined,
+          poll: input.poll
+            ? {
+                create: {
+                  question: input.poll.question,
+                  multi: input.poll.multi,
+                  closesAt: input.poll.closesAt ? new Date(input.poll.closesAt) : null,
+                  options: {
+                    create: input.poll.options.map((label, position) => ({ label, position })),
+                  },
+                },
+              }
+            : undefined,
+          slideDeck: input.slideDeck
+            ? {
+                create: {
+                  title: input.slideDeck.title ?? null,
+                  slides: {
+                    create: input.slideDeck.slideAttachmentIds.map((attachmentId, position) => ({
+                      attachmentId,
+                      position,
+                    })),
+                  },
+                },
+              }
+            : undefined,
           mentions: mentionRows.length > 0 ? { create: mentionCreateData(mentionRows) } : undefined,
         },
         include: messageInclude,
@@ -338,6 +404,13 @@ export const messagesRouter = router({
     if (isScheduled) {
       // Only the author (all their tabs) should learn about a pending message.
       await publishToRoom(userRoom(userId), RealtimeEvent.MessageNew, dto);
+      await queueLinkPreviewForMessage(ctx.db, {
+        messageId: message.id,
+        chatId: chat.id,
+        authorId: userId,
+        contentText: storedText,
+        scheduled: true,
+      });
       return dto;
     }
 
@@ -348,6 +421,14 @@ export const messagesRouter = router({
       ),
     );
 
+    await queueLinkPreviewForMessage(ctx.db, {
+      messageId: message.id,
+      chatId: chat.id,
+      authorId: userId,
+      contentText: storedText,
+      scheduled: false,
+    });
+
     await fanOutMessageNotifications({
       db: ctx.db,
       workspaceId: ctx.membership.workspaceId,
@@ -357,7 +438,7 @@ export const messagesRouter = router({
         authorId: userId,
         replyToId: message.replyToId,
         replyToAuthorId: message.replyTo?.authorId ?? null,
-        contentText,
+        contentText: storedText,
       },
       chatType: chat.type,
       mentions: mentionRows.map((row) => ({
@@ -491,6 +572,7 @@ export const messagesRouter = router({
           contentJson: input.content as Prisma.InputJsonValue,
           contentText,
           editedAt: new Date(),
+          linkPreviewId: null,
           mentions: mentionRows.length > 0 ? { create: mentionCreateData(mentionRows) } : undefined,
         },
         include: messageInclude,
@@ -505,6 +587,16 @@ export const messagesRouter = router({
       RealtimeEvent.MessageUpdated,
       dto,
     );
+
+    if (extractFirstUrl(message.contentText)) {
+      await queueLinkPreviewForMessage(ctx.db, {
+        messageId: message.id,
+        chatId: existing.chatId,
+        authorId: userId,
+        contentText: message.contentText,
+        scheduled: !existing.sentAt,
+      });
+    }
 
     return dto;
   }),

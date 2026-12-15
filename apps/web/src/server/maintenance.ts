@@ -9,6 +9,7 @@ import {
 } from "@pear/shared";
 
 import { isUserOnline, publishToRoom } from "./events";
+import { processPendingLinkPreviews } from "./link-previews";
 import { messageInclude, toMessageDto, type MessageWithRelations } from "./message-dto";
 import { notificationInclude, toNotificationDto } from "./notification-dto";
 import { fanOutMessageNotifications } from "./notifications";
@@ -17,6 +18,7 @@ import { isPushConfigured, sendPushToTargets } from "./push";
 export interface MaintenanceResult {
   scheduled: number;
   reminders: number;
+  linkPreviews: number;
   push: { sent: number; skipped: number; expired: number };
 }
 
@@ -29,13 +31,14 @@ const BATCH = 25;
  * safe, and a crash simply retries on the next tick.
  */
 export async function runMaintenance(db: PrismaClient): Promise<MaintenanceResult> {
-  const [scheduled, reminders] = await Promise.all([
+  const [scheduled, reminders, linkPreviews] = await Promise.all([
     processScheduledMessages(db),
     processDueReminders(db),
+    processPendingLinkPreviews(db),
   ]);
   const push = await deliverPendingPush(db);
 
-  return { scheduled, reminders, push };
+  return { scheduled, reminders, linkPreviews, push };
 }
 
 async function processScheduledMessages(db: PrismaClient): Promise<number> {

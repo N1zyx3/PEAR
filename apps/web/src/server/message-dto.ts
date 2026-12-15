@@ -9,6 +9,9 @@ import {
 } from "@pear/shared";
 
 import { attachmentSelect, toAttachmentDto } from "./media-dto";
+import { linkPreviewSelect, toLinkPreviewDto } from "./link-preview-dto";
+import { pollInclude, toPollDto } from "./poll-dto";
+import { slideDeckInclude, toSlideDeckDto } from "./slide-dto";
 
 export const messageAuthorSelect = {
   id: true,
@@ -25,6 +28,9 @@ export const messageInclude = {
     select: attachmentSelect,
   },
   reactions: { select: { emoji: true, userId: true } },
+  poll: { include: pollInclude },
+  slideDeck: { include: slideDeckInclude },
+  linkPreview: { select: linkPreviewSelect },
   replyTo: {
     include: {
       author: { select: messageAuthorSelect },
@@ -120,5 +126,8 @@ export function toMessageDto(message: MessageWithRelations, viewerId: string): M
         }
       : null,
     reactions: deleted ? [] : groupReactions(message.reactions, viewerId),
+    poll: deleted || !message.poll ? null : toPollDto(message.poll),
+    slideDeck: deleted || !message.slideDeck ? null : toSlideDeckDto(message.slideDeck),
+    linkPreview: deleted ? null : toLinkPreviewDto(message.linkPreview),
   };
 }

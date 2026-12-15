@@ -13,6 +13,7 @@ const intervalMs = env.WORKER_INTERVAL_SECONDS * 1000;
 interface MaintenanceResult {
   scheduled: number;
   reminders: number;
+  linkPreviews: number;
   push: { sent: number; skipped: number; expired: number };
 }
 
@@ -44,9 +45,10 @@ async function tick(): Promise<void> {
     }
 
     const result = (await response.json()) as MaintenanceResult;
-    if (result.scheduled || result.reminders || result.push.sent) {
+    if (result.scheduled || result.reminders || result.linkPreviews || result.push.sent) {
       console.log(
-        `[worker] scheduled=${result.scheduled} reminders=${result.reminders} push=${result.push.sent}` +
+        `[worker] scheduled=${result.scheduled} reminders=${result.reminders}` +
+          ` linkPreviews=${result.linkPreviews} push=${result.push.sent}` +
           (result.push.expired ? ` expired=${result.push.expired}` : ""),
       );
     }
