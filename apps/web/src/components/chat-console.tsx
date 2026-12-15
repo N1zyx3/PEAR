@@ -13,6 +13,7 @@ import {
   type MessageContent,
   type MessageContentNode,
   type Permission,
+  type PollDto,
   type RealtimeEventName,
 } from "@pear/shared";
 import type { inferRouterOutputs } from "@trpc/server";
@@ -20,6 +21,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { MessageAttachments } from "@/components/media-attachments";
 import { useRealtime } from "@/components/realtime-provider";
+import { LinkPreviewCard, PollCard, SlideDeckCard } from "@/components/rich-messages";
 import { trpc } from "@/lib/trpc";
 import type { AppRouter } from "@/server/trpc/routers";
 
@@ -678,6 +680,13 @@ function ChatPanel({
   const [notice, setNotice] = useState<string | null>(null);
   const [typingNames, setTypingNames] = useState<Record<string, string>>({});
   const [showMembers, setShowMembers] = useState(false);
+  const [showPinned, setShowPinned] = useState(false);
+  const [composerMode, setComposerMode] = useState<"message" | "poll" | "slides">("message");
+  const [pollDraft, setPollDraft] = useState({
+    question: "",
+    options: ["", ""],
+    multi: false,
+  });
   const [cursor, setCursor] = useState<{ start: number; length: number } | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -693,6 +702,7 @@ function ChatPanel({
   const canSend = detail.data?.permissions.canSend ?? false;
   const canAttach = detail.data?.permissions.canAttach ?? false;
   const canPin = detail.data?.permissions.canPin ?? false;
+  const canManageMessages = detail.data?.permissions.canManageMessages ?? false;
 
   const parsedDate = useMemo(
     () =>
@@ -793,6 +803,7 @@ function ChatPanel({
         return;
       }
       upsert(dto);
+      void utils.chats.get.invalidate({ chatId: chat.id });
     };
 
     const onDeleted = (payload: { chatId: string; messageId: string; deletedAt: string }) => {
@@ -817,12 +828,16 @@ function ChatPanel({
                     contentText: "",
                     attachments: [],
                     reactions: [],
+                    poll: null,
+                    slideDeck: null,
+                    linkPreview: null,
                   }
                 : item,
             ),
           })),
         };
       });
+      void utils.chats.get.invalidate({ chatId: chat.id });
     };
 
     const onReaction = (payload: {
@@ -889,10 +904,56 @@ function ChatPanel({
       }
     };
 
+    const onPollUpdated = (payload: { chatId: string; messageId: string; poll: PollDto }) => {
+      if (payload.chatId !== chat.id) {
+        return;
+      }
+      utils.messages.list.setInfiniteData({ chatId: chat.id, limit: PAGE_SIZE }, (old) => {
+        if (!old) {
+          return old;
+        }
+        return {
+          ...old,
+          pages: old.pages.map((page) => ({
+            ...page,
+            items: page.items.map((item) =>
+              item.id === payload.messageId ? { ...item, poll: payload.poll } : item,
+            ),
+          })),
+        };
+      });
+    };
+
+    const onLinkPreviewUpdated = (payload: {
+      chatId: string;
+      messageId: string;
+      preview: Message["linkPreview"];
+    }) => {
+      if (payload.chatId !== chat.id) {
+        return;
+      }
+      utils.messages.list.setInfiniteData({ chatId: chat.id, limit: PAGE_SIZE }, (old) => {
+        if (!old) {
+          return old;
+        }
+        return {
+          ...old,
+          pages: old.pages.map((page) => ({
+            ...page,
+            items: page.items.map((item) =>
+              item.id === payload.messageId ? { ...item, linkPreview: payload.preview } : item,
+            ),
+          })),
+        };
+      });
+    };
+
     socket.on("message:new", onNew);
     socket.on("message:updated", onUpdated);
     socket.on("message:deleted", onDeleted);
     socket.on("message:reaction", onReaction);
+    socket.on("poll:updated", onPollUpdated);
+    socket.on("link-preview:updated", onLinkPreviewUpdated);
     socket.on("typing", onTyping);
 
     const timeouts = memberTimeouts.current;
@@ -902,6 +963,8 @@ function ChatPanel({
       socket.off("message:updated", onUpdated);
       socket.off("message:deleted", onDeleted);
       socket.off("message:reaction", onReaction);
+      socket.off("poll:updated", onPollUpdated);
+      socket.off("link-preview:updated", onLinkPreviewUpdated);
       socket.off("typing", onTyping);
       for (const timeout of timeouts.values()) {
         window.clearTimeout(timeout);
@@ -1073,7 +1136,7 @@ function ChatPanel({
         id: `optimistic-${input.clientId}`,
         chatId: chat.id,
         authorId: currentUser.id,
-        type: "TEXT",
+        type: input.poll ? "POLL" : input.slideDeck ? "SLIDES" : "TEXT",
         content: input.content ?? [],
         contentText: messagePreview(input.content ?? [], 8_000),
         attachments: uploads.flatMap((task) =>
@@ -1105,6 +1168,9 @@ function ChatPanel({
             }
           : null,
         reactions: [],
+        poll: null,
+        slideDeck: null,
+        linkPreview: null,
       };
 
       utils.messages.list.setInfiniteData({ chatId: chat.id, limit: PAGE_SIZE }, (old) => {
@@ -1148,6 +1214,8 @@ function ChatPanel({
       setText("");
       setReplyTo(null);
       setUploads([]);
+      setComposerMode("message");
+      setPollDraft({ question: "", options: ["", ""], multi: false });
       lastMarked.current = null;
       void utils.chats.list.invalidate();
     },
@@ -1209,7 +1277,49 @@ function ChatPanel({
     },
     onError: (mutationError) => setError(mutationError.message),
   });
+  const votePoll = trpc.polls.vote.useMutation({
+    onSuccess: (result, input) => {
+      utils.messages.list.setInfiniteData({ chatId: chat.id, limit: PAGE_SIZE }, (old) => {
+        if (!old) {
+          return old;
+        }
+        return {
+          ...old,
+          pages: old.pages.map((page) => ({
+            ...page,
+            items: page.items.map((item) =>
+              item.id === input.messageId ? { ...item, poll: result.poll } : item,
+            ),
+          })),
+        };
+      });
+    },
+    onError: (mutationError) => setError(mutationError.message),
+  });
+  const closePoll = trpc.polls.close.useMutation({
+    onSuccess: (result, input) => {
+      utils.messages.list.setInfiniteData({ chatId: chat.id, limit: PAGE_SIZE }, (old) => {
+        if (!old) {
+          return old;
+        }
+        return {
+          ...old,
+          pages: old.pages.map((page) => ({
+            ...page,
+            items: page.items.map((item) =>
+              item.id === input.messageId ? { ...item, poll: result.poll } : item,
+            ),
+          })),
+        };
+      });
+    },
+    onError: (mutationError) => setError(mutationError.message),
+  });
   const pin = trpc.messages.pin.useMutation({
+    onSuccess: async () => {
+      await utils.chats.get.invalidate({ chatId: chat.id });
+      await utils.chats.list.invalidate();
+    },
     onError: (mutationError) => setError(mutationError.message),
   });
   const cancelScheduled = trpc.messages.cancelScheduled.useMutation({
@@ -1310,16 +1420,66 @@ function ChatPanel({
     const readyAttachments = uploads.flatMap((task) =>
       task.status === "ready" && task.attachment ? [task.attachment] : [],
     );
-
-    if (!value && readyAttachments.length === 0) {
-      return;
-    }
+    const readyImages = readyAttachments.filter((attachment) => attachment.kind === "IMAGE");
 
     if (editing) {
       if (!value) {
         return;
       }
       edit.mutate({ messageId: editing.id, content: buildContent(value, members, roles) });
+      return;
+    }
+
+    if (composerMode === "poll") {
+      const options = pollDraft.options.map((option) => option.trim()).filter(Boolean);
+      if (!pollDraft.question.trim() || options.length < 2) {
+        setError("Для опроса нужны вопрос и минимум два варианта");
+        return;
+      }
+
+      setError(null);
+      setNotice(null);
+      send.mutate({
+        chatId: chat.id,
+        clientId: crypto.randomUUID(),
+        content: value ? buildContent(value, members, roles) : [],
+        attachmentIds: [],
+        replyToId: replyTo?.id ?? null,
+        scheduledFor: scheduledFor?.toISOString() ?? null,
+        poll: {
+          question: pollDraft.question.trim(),
+          options,
+          multi: pollDraft.multi,
+          closesAt: null,
+        },
+      });
+      return;
+    }
+
+    if (composerMode === "slides") {
+      if (readyImages.length === 0) {
+        setError("Добавьте хотя бы одно изображение для слайдов");
+        return;
+      }
+
+      setError(null);
+      setNotice(null);
+      send.mutate({
+        chatId: chat.id,
+        clientId: crypto.randomUUID(),
+        content: value ? buildContent(value, members, roles) : [],
+        attachmentIds: [],
+        replyToId: replyTo?.id ?? null,
+        scheduledFor: scheduledFor?.toISOString() ?? null,
+        slideDeck: {
+          title: value || null,
+          slideAttachmentIds: readyImages.map((attachment) => attachment.id),
+        },
+      });
+      return;
+    }
+
+    if (!value && readyAttachments.length === 0) {
       return;
     }
 
@@ -1447,9 +1607,50 @@ function ChatPanel({
 
       {detail.data?.pinned.length ? (
         <div className="border-b border-olive-700/70 bg-olive-900/60 px-4 py-2">
-          <p className="truncate font-mono text-[10px] uppercase tracking-[0.16em] text-phosphor-dim">
-            Закреплено: {detail.data.pinned[0]?.preview}
-          </p>
+          <button
+            className="flex w-full items-center justify-between gap-2 text-left"
+            onClick={() => setShowPinned((value) => !value)}
+            type="button"
+          >
+            <span className="truncate font-mono text-[10px] uppercase tracking-[0.16em] text-phosphor-dim">
+              Закреплено · {detail.data.pinned.length}
+            </span>
+            <span className="font-mono text-[10px] text-paper-dim">
+              {showPinned ? "свернуть" : "показать"}
+            </span>
+          </button>
+          {showPinned ? (
+            <ul className="mt-2 flex flex-col gap-1">
+              {detail.data.pinned.map((item) => (
+                <li
+                  className="flex items-center justify-between gap-2 border-l-2 border-phosphor/40 pl-2"
+                  key={item.id}
+                >
+                  <span className="min-w-0">
+                    <span className="block truncate text-xs text-paper">
+                      {item.authorName}: {item.preview || "вложение"}
+                    </span>
+                    <span className="font-mono text-[9px] uppercase tracking-[0.14em] text-paper-dim">
+                      {item.type === "POLL"
+                        ? "опрос"
+                        : item.type === "SLIDES"
+                          ? "слайды"
+                          : "сообщение"}
+                    </span>
+                  </span>
+                  {canPin ? (
+                    <button
+                      className="shrink-0 font-mono text-[10px] uppercase tracking-[0.14em] text-paper-dim hover:text-rust"
+                      onClick={() => pin.mutate({ messageId: item.id, pinned: false })}
+                      type="button"
+                    >
+                      открепить
+                    </button>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          ) : null}
         </div>
       ) : null}
 
@@ -1500,10 +1701,12 @@ function ChatPanel({
                   ) : null}
                   <MessageRow
                     canPin={canPin}
+                    canManageMessages={canManageMessages}
                     currentUserId={currentUser.id}
                     message={message}
                     members={members}
                     onCancelScheduled={() => cancelScheduled.mutate({ messageId: message.id })}
+                    onClosePoll={() => closePoll.mutate({ messageId: message.id })}
                     onDelete={() => {
                       if (window.confirm("Удалить сообщение?")) {
                         remove.mutate({ messageId: message.id });
@@ -1522,6 +1725,9 @@ function ChatPanel({
                       textareaRef.current?.focus();
                     }}
                     onReschedule={() => rescheduleMessage(message)}
+                    onVotePoll={(optionIds) =>
+                      votePoll.mutate({ messageId: message.id, optionIds })
+                    }
                     roles={roles}
                     timezone={currentUser.timezone}
                   />
@@ -1671,6 +1877,115 @@ function ChatPanel({
                 </div>
               ) : null}
 
+              <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    ["message", "Текст"],
+                    ["poll", "Опрос"],
+                    ["slides", "Слайды"],
+                  ] as const
+                ).map(([mode, label]) => (
+                  <button
+                    className={composerMode === mode ? buttonClass : ghostButtonClass}
+                    disabled={Boolean(editing)}
+                    key={mode}
+                    onClick={() => {
+                      setComposerMode(mode);
+                      setError(null);
+                      setNotice(null);
+                    }}
+                    type="button"
+                  >
+                    {label}
+                  </button>
+                ))}
+                {composerMode === "slides" ? (
+                  <span className="font-mono text-[9px] uppercase tracking-[0.14em] text-paper-dim">
+                    изображения станут слайдами ·{" "}
+                    {
+                      uploads.filter(
+                        (task) => task.attachment?.kind === "IMAGE" && task.status === "ready",
+                      ).length
+                    }
+                  </span>
+                ) : null}
+              </div>
+
+              {composerMode === "poll" ? (
+                <div className="mb-2 flex flex-col gap-1.5 border border-phosphor/30 bg-phosphor/5 px-2 py-2">
+                  <input
+                    className={fieldClass}
+                    maxLength={200}
+                    onChange={(event) =>
+                      setPollDraft((current) => ({ ...current, question: event.target.value }))
+                    }
+                    placeholder="Вопрос опроса"
+                    value={pollDraft.question}
+                  />
+                  {pollDraft.options.map((option, index) => (
+                    <div className="flex gap-1" key={index}>
+                      <input
+                        aria-label={`Вариант ${index + 1}`}
+                        className={fieldClass}
+                        maxLength={120}
+                        onChange={(event) =>
+                          setPollDraft((current) => ({
+                            ...current,
+                            options: current.options.map((value, optionIndex) =>
+                              optionIndex === index ? event.target.value : value,
+                            ),
+                          }))
+                        }
+                        placeholder={`Вариант ${index + 1}`}
+                        value={option}
+                      />
+                      <button
+                        aria-label="Удалить вариант"
+                        className={ghostButtonClass}
+                        disabled={pollDraft.options.length <= 2}
+                        onClick={() =>
+                          setPollDraft((current) => ({
+                            ...current,
+                            options: current.options.filter(
+                              (_, optionIndex) => optionIndex !== index,
+                            ),
+                          }))
+                        }
+                        type="button"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  ))}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      className={ghostButtonClass}
+                      disabled={pollDraft.options.length >= 10}
+                      onClick={() =>
+                        setPollDraft((current) => ({
+                          ...current,
+                          options: [...current.options, ""],
+                        }))
+                      }
+                      type="button"
+                    >
+                      + вариант
+                    </button>
+                    <label className="flex items-center gap-2 font-mono text-[9px] uppercase tracking-[0.14em] text-paper-dim">
+                      <input
+                        checked={pollDraft.multi}
+                        className="size-3 accent-[#ffb000]"
+                        onChange={(event) =>
+                          setPollDraft((current) => ({ ...current, multi: event.target.checked }))
+                        }
+                        type="checkbox"
+                      />
+                      несколько ответов
+                    </label>
+                  </div>
+                </div>
+              ) : null}
+
               <input
                 className="hidden"
                 multiple
@@ -1736,12 +2051,28 @@ function ChatPanel({
                   disabled={
                     !canSend ||
                     send.isPending ||
-                    (text.trim().length === 0 && !uploads.some((task) => task.status === "ready"))
+                    (composerMode === "poll"
+                      ? !pollDraft.question.trim() ||
+                        pollDraft.options.filter((option) => option.trim()).length < 2
+                      : composerMode === "slides"
+                        ? !uploads.some(
+                            (task) => task.status === "ready" && task.attachment?.kind === "IMAGE",
+                          )
+                        : text.trim().length === 0 &&
+                          !uploads.some((task) => task.status === "ready"))
                   }
                   onClick={() => submit()}
                   type="button"
                 >
-                  {editing ? "Сохранить" : send.isPending ? "Шлём…" : "Отправить"}
+                  {editing
+                    ? "Сохранить"
+                    : send.isPending
+                      ? "Шлём…"
+                      : composerMode === "poll"
+                        ? "Опубликовать"
+                        : composerMode === "slides"
+                          ? "Колоду"
+                          : "Отправить"}
                 </button>
               </div>
             </div>
@@ -1796,6 +2127,7 @@ function MessageRow({
   message,
   currentUserId,
   canPin,
+  canManageMessages,
   members,
   roles,
   timezone,
@@ -1807,10 +2139,13 @@ function MessageRow({
   onRemind,
   onCancelScheduled,
   onReschedule,
+  onVotePoll,
+  onClosePoll,
 }: {
   message: Message;
   currentUserId: string;
   canPin: boolean;
+  canManageMessages: boolean;
   members: readonly ChatDetail["chat"]["members"][number][];
   roles: readonly { id: string; name: string }[];
   timezone: string;
@@ -1822,6 +2157,8 @@ function MessageRow({
   onRemind: () => void;
   onCancelScheduled: () => void;
   onReschedule: () => void;
+  onVotePoll: (optionIds: string[]) => void;
+  onClosePoll: () => void;
 }) {
   const own = message.authorId === currentUserId;
   const deleted = Boolean(message.deletedAt);
@@ -1900,8 +2237,20 @@ function MessageRow({
           <p className="text-sm italic text-paper-dim/70">Сообщение удалено</p>
         ) : (
           <>
-            <MessageAttachments attachments={message.attachments} />
+            {message.poll ? (
+              <PollCard
+                canClose={own || canManageMessages}
+                currentUserId={currentUserId}
+                onClose={onClosePoll}
+                onVote={onVotePoll}
+                poll={message.poll}
+                timezone={timezone}
+              />
+            ) : null}
+            {message.slideDeck ? <SlideDeckCard deck={message.slideDeck} /> : null}
+            {!message.slideDeck ? <MessageAttachments attachments={message.attachments} /> : null}
             <MessageContentBody content={message.content} members={members} roles={roles} />
+            {message.linkPreview ? <LinkPreviewCard preview={message.linkPreview} /> : null}
           </>
         )}
       </div>
