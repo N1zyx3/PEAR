@@ -2,7 +2,7 @@
 
 Приватный self-hosted мессенджер для друзей и небольшой команды в эстетике советского ретрофутуризма: текст, фото, видео, аудио, слайды, роли с `@`-рассылкой и умный ввод дат.
 
-> **Статус: этап 3 «Медиа».** Presigned upload в MinIO/S3, изображения с WebP-превью и blurhash, видео с постером, аудио/голосовые с waveform и плеером, произвольные файлы, доставка через защищённый route с Range и очистка сиротских вложений. Этапы 1–2 — готовы: Better Auth, инвайты, роли, permission engine, аудит, чаты/сообщения, realtime, ответы, реакции и поиск.
+> **Статус: этап 4 «Уведомления, push и даты».** Фан-аут `@role`/`@everyone`/`@here`, центр уведомлений с фильтрами, mute чата и тихие часы, Web Push через service worker, разбор естественных дат, отложенная отправка и напоминания. Этапы 1–3 — готовы: Better Auth, инвайты, роли, permission engine, аудит, чаты/сообщения, realtime, поиск и медиа.
 
 Полный план: [`IMPLEMENTATION_PLAN.md`](./IMPLEMENTATION_PLAN.md).
 
@@ -16,10 +16,11 @@
 | Данные         | PostgreSQL 17, Prisma 7 (`prisma-client` + `@prisma/adapter-pg`)                 |
 | Realtime       | Socket.IO 4, Redis pub/sub, HMAC-токен рукопожатия                               |
 | Медиа          | S3 presigned upload (MinIO), sharp, ffmpeg, file-type, music-metadata, blurhash  |
+| Уведомления    | Web Push (VAPID), chrono-node, service worker                                    |
 | Инфраструктура | Redis 8, MinIO (S3 API), Docker Compose                                          |
 | Валидация      | Zod 4                                                                            |
 | Качество       | ESLint 10, Prettier, Vitest, GitHub Actions                                      |
-| Будущее        | BullMQ, Serwist, Web Push                                                        |
+| Будущее        | Serwist, опросы и слайды                                                         |
 
 ## Структура
 
@@ -28,11 +29,12 @@ pear/
 ├─ apps/
 │  ├─ web/                 # Next.js: UI, /api/auth, /api/register, /api/trpc
 │  │  └─ src/
-│  │     ├─ app/           # setup, login, join/[code], workspace console, /api/media
-│  │     ├─ components/    # вход/регистрация, консоль, чаты, медиа, realtime-provider
+│  │     ├─ app/           # setup, login, join/[code], workspace console, /api/media, /api/maintenance
+│  │     ├─ components/    # вход/регистрация, консоль, чаты, медиа, уведомления, realtime-provider
 │  │     ├─ lib/           # authClient и tRPC-клиент
-│  │     └─ server/        # auth, tRPC-роутеры, DTO, Redis-события, аудит
-│  └─ realtime/            # Socket.IO: auth, комнаты, presence, typing
+│  │     └─ server/        # auth, tRPC-роутеры, DTO, Redis-события, аудит, push, maintenance
+│  ├─ realtime/            # Socket.IO: auth, комнаты, presence, typing
+│  └─ worker/              # тик maintenance: отложенные сообщения, напоминания, push
 ├─ packages/
 │  ├─ config/              # общие tsconfig-пресеты
 │  ├─ db/                  # Prisma schema, миграции, ленивый клиент
@@ -59,9 +61,18 @@ pnpm infra:up               # Postgres + Redis + MinIO
 pnpm db:migrate             # применить начальную миграцию
 pnpm dev                    # http://localhost:3000
 pnpm dev:realtime           # http://localhost:3001 (во втором терминале)
+pnpm dev:worker             # тик пушей/напоминаний (в третьем терминале)
 ```
 
-Проверка узла: [`http://localhost:3000/api/health`](http://localhost:3000/api/health). Без запущенных Postgres/Redis/MinIO endpoint вернёт `503` и подробности по каждому компоненту.
+Проверка узла: [`http://localhost:3000/api/health`](http://localhost:3000/api/health). Без запущенных Postgres/Redis/MinIO endpoint вернёт `503` и подробности по каждому компоненту. Health воркера — `http://localhost:3002/health`.
+
+Чтобы включить Web Push, сгенерируйте ключи и пропишите их в `.env`:
+
+```bash
+pnpm --filter @pear/web exec web-push generate-vapid-keys
+```
+
+Без `MAINTENANCE_SECRET` воркер пропускает тики, а `/api/maintenance/run` отвечает `503`.
 
 MinIO Console: [http://localhost:9001](http://localhost:9001) (`pear` / `pear-dev-secret`). Бакет `pear-media` создаётся автоматически сервисом `minio-init`.
 
@@ -73,6 +84,7 @@ Dev и CI используют образ `bitnamilegacy/minio:2025.7.23-debian-
 | -------------------------------------------- | ------------------------------------- |
 | `pnpm dev`                                   | Next.js dev-сервер                    |
 | `pnpm dev:realtime`                          | Socket.IO-сервер realtime             |
+| `pnpm dev:worker`                            | Воркер отложенных сообщений и push    |
 | `pnpm build`                                 | `prisma generate` + production-сборка |
 | `pnpm lint` / `pnpm typecheck` / `pnpm test` | Качество кода                         |
 | `pnpm format` / `pnpm format:check`          | Prettier                              |
@@ -92,7 +104,7 @@ Dev и CI используют образ `bitnamilegacy/minio:2025.7.23-debian-
 | `DATABASE_URL`                                  | PostgreSQL                                                                 |
 | `BETTER_AUTH_SECRET`                            | Секрет Better Auth (>= 32 символов; в production должен быть уникальным)   |
 | `BETTER_AUTH_URL`                               | Канонический URL auth; по умолчанию равен `APP_URL`                        |
-| `REDIS_URL`                                     | Redis (pub/sub, presence, BullMQ)                                          |
+| `REDIS_URL`                                     | Redis (pub/sub, presence)                                                  |
 | `REALTIME_PORT`                                 | Порт Socket.IO-сервиса, по умолчанию `3001`                                |
 | `NEXT_PUBLIC_REALTIME_URL`                      | URL realtime для браузера (`http://localhost:3001`)                        |
 | `S3_ENDPOINT` / `S3_PUBLIC_URL`                 | MinIO endpoint; публичный URL должен совпадать с подписью presigned-ссылок |
@@ -103,6 +115,10 @@ Dev и CI используют образ `bitnamilegacy/minio:2025.7.23-debian-
 | `MEDIA_PRESIGN_TTL_SECONDS`                     | Время жизни presigned-ссылки (900 секунд)                                  |
 | `MEDIA_ORPHAN_TTL_HOURS`                        | Возраст сиротских вложений до удаления (24 часа)                           |
 | `MEDIA_CLEANUP_SECRET`                          | Bearer-секрет для ночного `POST /api/media/cleanup` (опционально)          |
+| `MAINTENANCE_SECRET`                            | Bearer-секрет для `POST /api/maintenance/run`; без него воркер выключен    |
+| `WORKER_INTERVAL_SECONDS` / `WORKER_PORT`       | Период тика (10 с) и health-порт воркера (3002)                            |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY`        | Ключи Web Push; без них push отключён                                      |
+| `VAPID_SUBJECT`                                 | Контакт VAPID (`mailto:…`)                                                 |
 | `APP_URL`                                       | Канонический URL приложения                                                |
 | `NEXT_PUBLIC_APP_NAME` / `NEXT_PUBLIC_APP_URL`  | Публичные значения для клиента                                             |
 | `LOG_LEVEL`                                     | Уровень логирования                                                        |
@@ -157,6 +173,18 @@ Dev и CI используют образ `bitnamilegacy/minio:2025.7.23-debian-
 
 В dev MinIO разрешает CORS для `http://localhost:3000` и `http://127.0.0.1:3000` (`MINIO_API_CORS_ALLOW_ORIGIN`), иначе браузерный `PUT` не пройдёт. Подробности — в [ADR 0008](./docs/adr/0008-media-pipeline.md).
 
+## Уведомления, push и даты
+
+- **Упоминания:** `@user`, `@role`, `@everyone` и `@here` валидируются на сервере. Fan-out создаёт по одному уведомлению на получателя (сильнейший тип побеждает), исключает автора, учитывает mute чата и аккаунтный уровень. `@here` доставляется только онлайн-участникам из Redis presence.
+- **Центр уведомлений:** раздел «Уведомления» с фильтрами «Все / Непрочитанные / Мои упоминания», счётчик в навигации и переход в чат по клику. Прочтение чата гасит его уведомления.
+- **Mute и DND:** уровень уведомлений выбирается в шапке чата (`Все` / `Упоминания` / `Без звука`), тихие часы — в настройках оповещений. Диапазон `22:00–08:00` корректно переходит через полночь в IANA-зоне пользователя.
+- **Web Push:** кнопка «Включить push» регистрирует `/sw.js` и подписку; сервер хранит endpoint в `PushSubscription`. Maintenance-тик отправляет push только для непрочитанных уведомлений, не в тихие часы и не пользователям с открытым приложением; протухшие подписки (404/410) удаляются.
+- **Даты:** composer распознаёт «завтра в 18:00», «12 декабря», «через 2 часа» и пресеты `+30m`/`+2h`/`+3d`/`+1w`, показывает чип с моментом в вашей зоне и кнопки «Отложить»/«Напомнить». Тот же парсер используется для напоминаний из контекстного меню сообщения.
+- **Отложенная отправка:** отложенное сообщение видно только автору (чип «отложено»), его можно переназначить или отменить; воркер атомарно отправляет его в срок и запускает обычный fan-out. Поиск, реакции и закрепление отложенных сообщений недоступны.
+- **Worker:** `apps/worker` раз в `WORKER_INTERVAL_SECONDS` вызывает защищённый `POST /api/maintenance/run`; тот отправляет созревшие сообщения, напоминания и push. Без BullMQ: задержка — до одного интервала, зато нет нового брокера.
+
+Детали — в [ADR 0009](./docs/adr/0009-notifications-push-scheduling.md).
+
 ## CI
 
 `.github/workflows/ci.yml` запускает на каждый push/PR:
@@ -175,9 +203,10 @@ Dev и CI используют образ `bitnamilegacy/minio:2025.7.23-debian-
   - единая модель `Chat`;
   - UTC + IANA-таймзоны;
   - AST сообщений и идемпотентная отправка;
-  - presigned upload и обработка медиа.
+  - presigned upload и обработка медиа;
+  - уведомления, Web Push и отложенная отправка.
 - [`AGENTS.md`](./AGENTS.md) — краткая карта проекта для ИИ-агентов.
 
 ## Дорожная карта
 
-Этапы 0, 1, 2 и 3 завершены. Следующий — **Упоминания, push и даты**: фан-аут `@role`/`@everyone`, центр уведомлений, Web Push, парсер дат, отложенная отправка и напоминания.
+Этапы 0, 1, 2, 3 и 4 завершены. Следующий — **Опросы и слайды**: интерактивные голосования, деки и режим презентации.
