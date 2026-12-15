@@ -20,8 +20,9 @@
 - `apps/web/src/app/api/media/[attachmentId]/route.ts` — защищённая выдача медиа с Range и вариантами `thumb`/`waveform`; `/api/media/cleanup` — cron-очистка по Bearer-секрету.
 - `apps/web/src/server/events.ts` — публикация конвертов в Redis-канал `pear:events`.
 - `apps/realtime/src/index.ts` — Socket.IO, HMAC-рукопожатие, комнаты, presence/typing.
-- `apps/web/src/components/chat-console.tsx` — чат-интерфейс, optimistic UI, загрузка/запись вложений; `media-attachments.tsx` — картинки, видео, waveform-плеер, файлы; `realtime-provider.tsx` — сокет-клиент.
-- `packages/shared/src/messages.ts`, `realtime.ts`, `chats.ts` — AST сообщений, контракты событий, схемы чатов; `media.ts` — типы, лимиты, MIME и URL вложений.
+- `apps/web/src/components/chat-console.tsx` — чат-интерфейс, optimistic UI, загрузка/запись вложений; `media-attachments.tsx` — картинки, видео, waveform-плеер, файлы; `rich-messages.tsx` — опросы, слайд-колоды с viewer и карточки link previews; `realtime-provider.tsx` — сокет-клиент.
+- `packages/shared/src/messages.ts`, `realtime.ts`, `chats.ts` — AST сообщений, контракты событий, схемы чатов; `media.ts` — типы, лимиты, MIME и URL вложений; `polls.ts`, `slides.ts`, `link-previews.ts` — опросы, колоды и SSRF-проверки ссылок.
+- `apps/web/src/server/trpc/routers/polls.ts` — голосование и закрытие опросов; `server/link-previews.ts` — OG-загрузка воркером и публикация `link-preview:updated`; `app/api/link-previews/[previewId]/image/route.ts` — защищённая выдача картинки превью.
 - `packages/shared/src/permissions.ts` — список прав и permission engine (юнит-тесты рядом).
 - `packages/shared/src/identity.ts`, `workspace.ts` — Zod-схемы границ.
 - `packages/db/src/client.ts` — lazy Prisma client; `packages/db/prisma/schema.prisma` — домен.

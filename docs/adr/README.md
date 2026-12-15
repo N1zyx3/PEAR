@@ -13,3 +13,4 @@
 | [0007](./0007-message-core-and-realtime.md)     | AST сообщений, идемпотентность и realtime    |
 | [0008](./0008-media-pipeline.md)                | Presigned upload и обработка медиа           |
 | [0009](./0009-notifications-push-scheduling.md) | Уведомления, push, отложенная отправка       |
+| [0010](./0010-slides-polls-link-previews.md)    | Опросы, слайды, закреплённое и link previews |
