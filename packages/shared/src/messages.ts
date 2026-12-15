@@ -1,6 +1,8 @@
 import { z } from "zod";
 
 import { mediaAttachmentIdsSchema } from "./media";
+import { pollCreateInputSchema } from "./polls";
+import { slideDeckInputSchema } from "./slides";
 
 /**
  * Message bodies are stored as a structured AST instead of raw HTML. The
@@ -170,13 +172,35 @@ export const messageSendInputSchema = z
     replyToId: z.uuid().nullable().optional(),
     /** ISO instant; when in the future the message is stored as scheduled. */
     scheduledFor: z.iso.datetime({ offset: true }).nullable().optional(),
+    /** Poll payload; turns the message into `type = POLL`. */
+    poll: pollCreateInputSchema.nullable().optional(),
+    /** Ordered image attachments; turns the message into `type = SLIDES`. */
+    slideDeck: slideDeckInputSchema.nullable().optional(),
   })
   .superRefine((input, ctx) => {
-    if (!hasMessageContent(input.content) && input.attachmentIds.length === 0) {
+    const hasAttachments = input.attachmentIds.length > 0;
+
+    if (!hasMessageContent(input.content) && !hasAttachments && !input.poll && !input.slideDeck) {
       ctx.addIssue({
         code: "custom",
         path: ["content"],
         message: "Сообщение не должно быть пустым",
+      });
+    }
+
+    if (input.poll && input.slideDeck) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["poll"],
+        message: "Сообщение не может быть одновременно опросом и слайдами",
+      });
+    }
+
+    if ((input.poll || input.slideDeck) && hasAttachments) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["attachmentIds"],
+        message: "Для опроса и слайдов используйте их собственные вложения",
       });
     }
 

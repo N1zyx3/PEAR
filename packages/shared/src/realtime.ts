@@ -1,6 +1,9 @@
+import type { LinkPreviewDto } from "./link-previews";
 import type { MessageAttachmentDto } from "./media";
 import type { MessageContent } from "./messages";
 import type { NotificationDto } from "./notifications";
+import type { PollDto } from "./polls";
+import type { SlideDeckDto } from "./slides";
 
 /** Redis channel shared by the web app, worker and realtime service. */
 export const REALTIME_CHANNEL = "pear:events";
@@ -17,6 +20,8 @@ export const RealtimeEvent = {
   NotificationNew: "notification:new",
   NotificationRead: "notification:read",
   ReminderFired: "reminder:fired",
+  PollUpdated: "poll:updated",
+  LinkPreviewUpdated: "link-preview:updated",
 } as const;
 
 export type RealtimeEventName = (typeof RealtimeEvent)[keyof typeof RealtimeEvent];
@@ -62,6 +67,12 @@ export interface MessageDto {
   author: MessageAuthorDto;
   replyTo: MessageReplyPreviewDto | null;
   reactions: MessageReactionDto[];
+  /** Present on `Message.type = POLL` messages. */
+  poll: PollDto | null;
+  /** Present on `Message.type = SLIDES` messages. */
+  slideDeck: SlideDeckDto | null;
+  /** First safe URL in the message, fetched by the worker. */
+  linkPreview: LinkPreviewDto | null;
 }
 
 export interface RealtimeEnvelope<T = unknown> {
@@ -123,6 +134,18 @@ export interface NotificationNewPayload {
 export interface NotificationReadPayload {
   notificationIds: string[];
   readAt: string;
+}
+
+export interface PollUpdatedPayload {
+  chatId: string;
+  messageId: string;
+  poll: PollDto;
+}
+
+export interface LinkPreviewUpdatedPayload {
+  chatId: string;
+  messageId: string;
+  preview: LinkPreviewDto | null;
 }
 
 export interface ReminderFiredPayload {
