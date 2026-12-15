@@ -3,9 +3,10 @@
 import { PERMISSIONS, type Permission } from "@pear/shared";
 import type { inferRouterOutputs } from "@trpc/server";
 import { useRouter } from "next/navigation";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { ChatConsole } from "@/components/chat-console";
+import { NotificationsPanel } from "@/components/notifications-panel";
 import { RealtimeProvider } from "@/components/realtime-provider";
 import { TRPCProvider } from "@/components/trpc-provider";
 import { authClient } from "@/lib/auth-client";
@@ -21,7 +22,15 @@ type AuditItem = RouterOutputs["audit"]["list"]["items"][number];
 type SessionItem = RouterOutputs["profile"]["sessions"][number];
 
 type SectionId =
-  "chats" | "overview" | "profile" | "members" | "roles" | "invites" | "audit" | "sessions";
+  | "chats"
+  | "notifications"
+  | "overview"
+  | "profile"
+  | "members"
+  | "roles"
+  | "invites"
+  | "audit"
+  | "sessions";
 
 const fieldClass =
   "w-full border border-olive-700 bg-olive-950/70 px-3 py-2 font-mono text-sm text-paper outline-none transition-colors placeholder:text-paper-dim/50 focus:border-phosphor/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-phosphor";
@@ -117,7 +126,33 @@ function Console() {
   const overview = trpc.workspace.overview.useQuery();
   const router = useRouter();
   const [section, setSection] = useState<SectionId>("chats");
+  const [openChatId, setOpenChatId] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
+  const notifications = trpc.notifications.unreadCount.useQuery(undefined, {
+    refetchInterval: 60_000,
+  });
+
+  useEffect(() => {
+    if (!("serviceWorker" in navigator)) {
+      return;
+    }
+
+    const onMessage = (event: MessageEvent) => {
+      const payload = event.data as { type?: string; url?: string } | null;
+      if (payload?.type !== "pear:notification-click" || !payload.url) {
+        return;
+      }
+
+      const chatId = new URL(payload.url, window.location.origin).searchParams.get("chat");
+      if (chatId) {
+        setOpenChatId(chatId);
+        setSection("chats");
+      }
+    };
+
+    navigator.serviceWorker.addEventListener("message", onMessage);
+    return () => navigator.serviceWorker.removeEventListener("message", onMessage);
+  }, []);
 
   async function signOut() {
     setSigningOut(true);
@@ -151,8 +186,14 @@ function Console() {
 
   const data = overview.data;
   const granted = new Set<Permission>(data.permissions);
-  const tabs: { id: SectionId; label: string; visible: boolean }[] = [
+  const tabs: { id: SectionId; label: string; visible: boolean; badge?: number }[] = [
     { id: "chats", label: "Чаты", visible: true },
+    {
+      id: "notifications",
+      label: "Уведомления",
+      visible: true,
+      badge: notifications.data?.total ?? 0,
+    },
     { id: "overview", label: "Сводка", visible: true },
     { id: "profile", label: "Профиль", visible: true },
     { id: "members", label: "Участники", visible: true },
@@ -183,7 +224,7 @@ function Console() {
         <div className="flex items-center gap-2">
           <span className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.2em] text-paper-dim">
             <span className="status-lamp size-1.5 rounded-full bg-patina" aria-hidden="true" />
-            этап 2 · сообщения
+            этап 4 · уведомления
           </span>
           <button
             className={ghostButtonClass}
@@ -212,11 +253,32 @@ function Console() {
               type="button"
             >
               {tab.label}
+              {tab.badge && tab.badge > 0 ? (
+                <span className="ml-1.5 border border-rust/50 bg-rust/15 px-1 font-mono text-[9px] text-rust">
+                  {tab.badge > 99 ? "99+" : tab.badge}
+                </span>
+              ) : null}
             </button>
           ))}
       </nav>
 
-      {section === "chats" ? <ChatConsole currentUser={data.user} granted={granted} /> : null}
+      {section === "chats" ? (
+        <ChatConsole
+          currentUser={data.user}
+          granted={granted}
+          initialChatId={openChatId}
+          key={openChatId ?? "default"}
+        />
+      ) : null}
+      {section === "notifications" ? (
+        <NotificationsPanel
+          onOpenChat={(chatId) => {
+            setOpenChatId(chatId);
+            setSection("chats");
+          }}
+          timezone={data.user.timezone}
+        />
+      ) : null}
       {section === "overview" ? <OverviewSection data={data} /> : null}
       {section === "profile" ? <ProfileSection user={data.user} /> : null}
       {section === "members" ? (
@@ -229,7 +291,7 @@ function Console() {
 
       <footer className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-olive-700/70 pt-4 font-mono text-[10px] uppercase tracking-[0.2em] text-paper-dim">
         <span>Гражданское Ретранслирующее Устройство · 2026</span>
-        <span className="text-phosphor-dim">v0.2.0 · stage 2</span>
+        <span className="text-phosphor-dim">v0.4.0 · stage 4</span>
       </footer>
     </main>
   );

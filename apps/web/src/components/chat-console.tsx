@@ -2,10 +2,12 @@
 
 import {
   attachmentPreviewLabel,
+  formatDateTimeInZone,
   formatMediaSize,
   inferMediaKind,
   MEDIA_SIZE_LIMITS,
   messagePreview,
+  parseNaturalDate,
   type MediaKind,
   type MessageAttachmentDto,
   type MessageContent,
@@ -110,32 +112,52 @@ function displayName(user: {
 function buildContent(
   text: string,
   members: readonly ChatDetail["chat"]["members"][number][],
+  roles: readonly { id: string; name: string; isMentionable: boolean }[] = [],
 ): MessageContent {
   const byUsername = new Map(
     members
       .filter((member) => member.user.username)
       .map((member) => [member.user.username!.toLowerCase(), member]),
   );
+  const byRoleName = new Map(
+    roles.filter((role) => role.isMentionable).map((role) => [role.name.toLowerCase(), role]),
+  );
 
   const nodes: MessageContentNode[] = [];
-  const pattern = /@([a-z0-9_.]+)/gi;
+  const pattern = /@([\p{L}\p{N}_.-]+)/gu;
   let cursor = 0;
   let match: RegExpExecArray | null;
+
+  const pushText = (end: number) => {
+    if (end > cursor) {
+      nodes.push({ type: "text", text: text.slice(cursor, end) });
+    }
+  };
 
   while ((match = pattern.exec(text)) !== null) {
     const username = match[1]?.toLowerCase() ?? "";
     const member = byUsername.get(username);
 
-    if (!member) {
+    if (member) {
+      pushText(match.index);
+      nodes.push({ type: "mention", kind: "user", userId: member.userId });
+      cursor = match.index + match[0].length;
       continue;
     }
 
-    if (match.index > cursor) {
-      nodes.push({ type: "text", text: text.slice(cursor, match.index) });
+    if (username === "everyone" || username === "here") {
+      pushText(match.index);
+      nodes.push({ type: "mention", kind: username === "here" ? "here" : "everyone" });
+      cursor = match.index + match[0].length;
+      continue;
     }
 
-    nodes.push({ type: "mention", kind: "user", userId: member.userId });
-    cursor = match.index + match[0].length;
+    const role = byRoleName.get(username);
+    if (role) {
+      pushText(match.index);
+      nodes.push({ type: "mention", kind: "role", roleId: role.id });
+      cursor = match.index + match[0].length;
+    }
   }
 
   if (cursor < text.length) {
@@ -198,14 +220,16 @@ function MessageContentBody({
 export function ChatConsole({
   currentUser,
   granted,
+  initialChatId = null,
 }: {
   currentUser: CurrentUser;
   granted: Set<Permission>;
+  initialChatId?: string | null;
 }) {
   const utils = trpc.useUtils();
   const chats = trpc.chats.list.useQuery({ limit: 100 });
   const { socket, connected, onlineUserIds, subscribeChat } = useRealtime();
-  const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
+  const [selectedChatId, setSelectedChatId] = useState<string | null>(initialChatId);
   const [search, setSearch] = useState("");
   const [showNewChat, setShowNewChat] = useState(false);
 
@@ -651,6 +675,7 @@ function ChatPanel({
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [editing, setEditing] = useState<Message | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [typingNames, setTypingNames] = useState<Record<string, string>>({});
   const [showMembers, setShowMembers] = useState(false);
   const [cursor, setCursor] = useState<{ start: number; length: number } | null>(null);
@@ -669,6 +694,14 @@ function ChatPanel({
   const canAttach = detail.data?.permissions.canAttach ?? false;
   const canPin = detail.data?.permissions.canPin ?? false;
 
+  const parsedDate = useMemo(
+    () =>
+      editing || !text.trim() ? null : parseNaturalDate(text, { timezone: currentUser.timezone }),
+    [text, editing, currentUser.timezone],
+  );
+  const scheduleTarget =
+    parsedDate && parsedDate.date.getTime() > Date.now() + 5_000 ? parsedDate : null;
+
   const [uploads, setUploads] = useState<UploadTask[]>([]);
   const [recording, setRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
@@ -686,6 +719,12 @@ function ChatPanel({
     onSuccess: async () => {
       await utils.chats.list.invalidate();
     },
+  });
+  const setChatLevel = trpc.chats.setNotificationLevel.useMutation({
+    onSuccess: async () => {
+      await utils.chats.get.invalidate({ chatId: chat.id });
+    },
+    onError: (mutationError) => setError(mutationError.message),
   });
 
   useEffect(() => {
@@ -1047,6 +1086,8 @@ function ChatPanel({
         editedAt: null,
         deletedAt: null,
         pinnedAt: null,
+        scheduledFor: input.scheduledFor ?? null,
+        sentAt: input.scheduledFor ? null : new Date().toISOString(),
         author: {
           id: currentUser.id,
           username: currentUser.username,
@@ -1171,6 +1212,79 @@ function ChatPanel({
   const pin = trpc.messages.pin.useMutation({
     onError: (mutationError) => setError(mutationError.message),
   });
+  const cancelScheduled = trpc.messages.cancelScheduled.useMutation({
+    onSuccess: async () => {
+      await utils.messages.list.invalidate({ chatId: chat.id });
+    },
+    onError: (mutationError) => setError(mutationError.message),
+  });
+  const reschedule = trpc.messages.reschedule.useMutation({
+    onSuccess: (message) => {
+      utils.messages.list.setInfiniteData({ chatId: chat.id, limit: PAGE_SIZE }, (old) => {
+        if (!old) {
+          return old;
+        }
+        return {
+          ...old,
+          pages: old.pages.map((page) => ({
+            ...page,
+            items: page.items.map((item) => (item.id === message.id ? message : item)),
+          })),
+        };
+      });
+    },
+    onError: (mutationError) => setError(mutationError.message),
+  });
+  const remind = trpc.reminders.create.useMutation({
+    onSuccess: (reminder) => {
+      setNotice(
+        `Напоминание на ${formatDateTimeInZone(new Date(reminder.remindAt), currentUser.timezone)} создано.`,
+      );
+    },
+    onError: (mutationError) => setError(mutationError.message),
+  });
+
+  function createReminder(message: Message) {
+    const raw = window.prompt(
+      "Когда напомнить? Например: завтра в 10:00, через 2 часа, +3d",
+      "+2h",
+    );
+    if (!raw) {
+      return;
+    }
+
+    const parsed = parseNaturalDate(raw, { timezone: currentUser.timezone });
+    if (!parsed) {
+      setError("Не удалось распознать дату напоминания");
+      return;
+    }
+
+    setNotice(null);
+    setError(null);
+    remind.mutate({
+      messageId: message.id,
+      remindAt: parsed.date.toISOString(),
+      note: messagePreview(message.content, 160) || null,
+    });
+  }
+
+  function rescheduleMessage(message: Message) {
+    const raw = window.prompt(
+      "Новое время отправки: завтра в 10:00, +2h, 20 декабря…",
+      formatDateTimeInZone(new Date(message.scheduledFor ?? Date.now()), currentUser.timezone),
+    );
+    if (!raw) {
+      return;
+    }
+
+    const parsed = parseNaturalDate(raw, { timezone: currentUser.timezone });
+    if (!parsed) {
+      setError("Не удалось распознать дату отправки");
+      return;
+    }
+
+    reschedule.mutate({ messageId: message.id, scheduledFor: parsed.date.toISOString() });
+  }
 
   function emitTyping() {
     if (!socket) {
@@ -1191,7 +1305,7 @@ function ChatPanel({
     }, 2_400);
   }
 
-  function submit() {
+  function submit(scheduledFor?: Date) {
     const value = text.trim();
     const readyAttachments = uploads.flatMap((task) =>
       task.status === "ready" && task.attachment ? [task.attachment] : [],
@@ -1205,16 +1319,19 @@ function ChatPanel({
       if (!value) {
         return;
       }
-      edit.mutate({ messageId: editing.id, content: buildContent(value, members) });
+      edit.mutate({ messageId: editing.id, content: buildContent(value, members, roles) });
       return;
     }
 
+    setError(null);
+    setNotice(null);
     send.mutate({
       chatId: chat.id,
       clientId: crypto.randomUUID(),
-      content: value ? buildContent(value, members) : [],
+      content: value ? buildContent(value, members, roles) : [],
       attachmentIds: readyAttachments.map((attachment) => attachment.id),
       replyToId: replyTo?.id ?? null,
+      scheduledFor: scheduledFor?.toISOString() ?? null,
     });
   }
 
@@ -1300,6 +1417,23 @@ function ChatPanel({
               {typingEntries(typingNames).join(", ")} печатает…
             </span>
           ) : null}
+          {chat.isMember ? (
+            <select
+              aria-label="Уведомления чата"
+              className="border border-olive-700 bg-olive-950/70 px-2 py-1 font-mono text-[10px] uppercase tracking-[0.12em] text-paper-dim"
+              onChange={(event) =>
+                setChatLevel.mutate({
+                  chatId: chat.id,
+                  level: event.target.value as "ALL" | "MENTIONS" | "MUTE",
+                })
+              }
+              value={detail.data?.notificationLevel ?? "ALL"}
+            >
+              <option value="ALL">Все</option>
+              <option value="MENTIONS">Упоминания</option>
+              <option value="MUTE">Без звука</option>
+            </select>
+          ) : null}
           <button
             className={ghostButtonClass}
             onClick={() => setShowMembers((value) => !value)}
@@ -1322,6 +1456,14 @@ function ChatPanel({
       {error ? (
         <p className="border-b border-rust/60 bg-rust/10 px-4 py-2 text-xs text-paper" role="alert">
           {error}
+        </p>
+      ) : null}
+      {notice ? (
+        <p
+          className="border-b border-patina/50 bg-patina/10 px-4 py-2 text-xs text-paper"
+          role="status"
+        >
+          {notice}
         </p>
       ) : null}
 
@@ -1361,6 +1503,7 @@ function ChatPanel({
                     currentUserId={currentUser.id}
                     message={message}
                     members={members}
+                    onCancelScheduled={() => cancelScheduled.mutate({ messageId: message.id })}
                     onDelete={() => {
                       if (window.confirm("Удалить сообщение?")) {
                         remove.mutate({ messageId: message.id });
@@ -1373,11 +1516,14 @@ function ChatPanel({
                     }}
                     onPin={() => pin.mutate({ messageId: message.id, pinned: !message.pinnedAt })}
                     onReact={(emoji) => react.mutate({ messageId: message.id, emoji })}
+                    onRemind={() => createReminder(message)}
                     onReply={() => {
                       setReplyTo(message);
                       textareaRef.current?.focus();
                     }}
+                    onReschedule={() => rescheduleMessage(message)}
                     roles={roles}
+                    timezone={currentUser.timezone}
                   />
                 </div>
               );
@@ -1488,6 +1634,43 @@ function ChatPanel({
                 </div>
               ) : null}
 
+              {parsedDate && !editing ? (
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border border-phosphor/30 bg-phosphor/5 px-2 py-1">
+                  <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-phosphor">
+                    {scheduleTarget
+                      ? `Дата: ${formatDateTimeInZone(scheduleTarget.date, currentUser.timezone)}`
+                      : `Дата уже прошла: ${formatDateTimeInZone(parsedDate.date, currentUser.timezone)}`}
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      className={ghostButtonClass}
+                      disabled={remind.isPending}
+                      onClick={() => {
+                        setError(null);
+                        setNotice(null);
+                        remind.mutate({
+                          remindAt: (scheduleTarget ?? parsedDate).date.toISOString(),
+                          note: messagePreview(buildContent(text, members, roles), 160) || null,
+                        });
+                      }}
+                      type="button"
+                    >
+                      Напомнить
+                    </button>
+                    {scheduleTarget ? (
+                      <button
+                        className={buttonClass}
+                        disabled={!canSend || send.isPending}
+                        onClick={() => submit(scheduleTarget.date)}
+                        type="button"
+                      >
+                        Отложить
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+
               <input
                 className="hidden"
                 multiple
@@ -1555,7 +1738,7 @@ function ChatPanel({
                     send.isPending ||
                     (text.trim().length === 0 && !uploads.some((task) => task.status === "ready"))
                   }
-                  onClick={submit}
+                  onClick={() => submit()}
                   type="button"
                 >
                   {editing ? "Сохранить" : send.isPending ? "Шлём…" : "Отправить"}
@@ -1615,25 +1798,35 @@ function MessageRow({
   canPin,
   members,
   roles,
+  timezone,
   onReply,
   onEdit,
   onDelete,
   onPin,
   onReact,
+  onRemind,
+  onCancelScheduled,
+  onReschedule,
 }: {
   message: Message;
   currentUserId: string;
   canPin: boolean;
   members: readonly ChatDetail["chat"]["members"][number][];
   roles: readonly { id: string; name: string }[];
+  timezone: string;
   onReply: () => void;
   onEdit: () => void;
   onDelete: () => void;
   onPin: () => void;
   onReact: (emoji: string) => void;
+  onRemind: () => void;
+  onCancelScheduled: () => void;
+  onReschedule: () => void;
 }) {
   const own = message.authorId === currentUserId;
   const deleted = Boolean(message.deletedAt);
+  const pending = Boolean(message.scheduledFor) && !message.sentAt;
+  const editable = own && !pending;
 
   return (
     <article
@@ -1651,25 +1844,46 @@ function MessageRow({
           <span>{formatTime(message.createdAt)}</span>
           {message.editedAt ? <span className="text-paper-dim/60">изм.</span> : null}
           {message.pinnedAt ? <span className="text-phosphor-dim">закреплено</span> : null}
+          {pending ? (
+            <span className="text-phosphor-dim">
+              отложено · {formatDateTimeInZone(new Date(message.scheduledFor!), timezone)}
+            </span>
+          ) : null}
         </p>
         {!deleted ? (
           <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-            <IconButton label="Ответить" onClick={onReply}>
-              ↩
-            </IconButton>
-            {own || message.authorId === currentUserId ? (
-              <IconButton label="Изменить" onClick={onEdit}>
-                ✎
-              </IconButton>
-            ) : null}
-            {canPin ? (
-              <IconButton label={message.pinnedAt ? "Открепить" : "Закрепить"} onClick={onPin}>
-                ⚑
-              </IconButton>
-            ) : null}
-            <IconButton label="Удалить" onClick={onDelete}>
-              ✕
-            </IconButton>
+            {pending && own ? (
+              <>
+                <IconButton label="Изменить время" onClick={onReschedule}>
+                  ⏱
+                </IconButton>
+                <IconButton label="Отменить отправку" onClick={onCancelScheduled}>
+                  ✕
+                </IconButton>
+              </>
+            ) : (
+              <>
+                <IconButton label="Ответить" onClick={onReply}>
+                  ↩
+                </IconButton>
+                {editable ? (
+                  <IconButton label="Изменить" onClick={onEdit}>
+                    ✎
+                  </IconButton>
+                ) : null}
+                <IconButton label="Напомнить" onClick={onRemind}>
+                  ⏰
+                </IconButton>
+                {canPin ? (
+                  <IconButton label={message.pinnedAt ? "Открепить" : "Закрепить"} onClick={onPin}>
+                    ⚑
+                  </IconButton>
+                ) : null}
+                <IconButton label="Удалить" onClick={onDelete}>
+                  ✕
+                </IconButton>
+              </>
+            )}
           </div>
         ) : null}
       </div>

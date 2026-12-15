@@ -19,10 +19,7 @@ export async function POST(request: Request): Promise<Response> {
   const env = getServerEnv();
 
   if (!env.MEDIA_CLEANUP_SECRET) {
-    return Response.json(
-      { error: "MEDIA_CLEANUP_SECRET is not configured" },
-      { status: 503 },
-    );
+    return Response.json({ error: "MEDIA_CLEANUP_SECRET is not configured" }, { status: 503 });
   }
 
   const header = request.headers.get("authorization") ?? "";
