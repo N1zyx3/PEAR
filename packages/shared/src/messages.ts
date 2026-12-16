@@ -253,13 +253,26 @@ export const reactionToggleInputSchema = z.object({
 
 export type ReactionToggleInput = z.infer<typeof reactionToggleInputSchema>;
 
-export const searchMessagesInputSchema = z.object({
-  query: z.string().trim().min(2, "Минимум 2 символа").max(100, "Слишком длинный запрос"),
-  chatId: z.uuid().optional(),
-  authorId: z.uuid().optional(),
-  cursor: z.string().max(256).optional(),
-  limit: z.number().int().min(1).max(50).default(25),
-});
+export const searchMessagesInputSchema = z
+  .object({
+    query: z.string().trim().min(2, "Минимум 2 символа").max(100, "Слишком длинный запрос"),
+    chatId: z.uuid().optional(),
+    authorId: z.uuid().optional(),
+    /** ISO instant; only messages created at or after it are returned. */
+    since: z.iso.datetime({ offset: true }).optional(),
+    /** ISO instant; only messages created at or before it are returned. */
+    until: z.iso.datetime({ offset: true }).optional(),
+    hasAttachments: z.boolean().default(false),
+    cursor: z.string().max(256).optional(),
+    limit: z.number().int().min(1).max(50).default(25),
+  })
+  .refine(
+    (input) =>
+      !input.since ||
+      !input.until ||
+      new Date(input.since).getTime() <= new Date(input.until).getTime(),
+    { message: "Начало периода позже его конца", path: ["until"] },
+  );
 
 export type SearchMessagesInput = z.infer<typeof searchMessagesInputSchema>;
 

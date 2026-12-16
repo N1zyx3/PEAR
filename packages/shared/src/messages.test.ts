@@ -7,6 +7,7 @@ import {
   messageContentToText,
   messagePreview,
   messageSendInputSchema,
+  searchMessagesInputSchema,
   type MessageContent,
 } from "./messages";
 
@@ -126,5 +127,39 @@ describe("unread counter", () => {
 
   it("treats a missing read mark as everything unread", () => {
     expect(calculateUnreadCount([{ createdAt: "2026-12-13T11:00:00Z" }], null)).toBe(1);
+  });
+});
+
+describe("message search filters", () => {
+  it("accepts a bounded period and attachment filter", () => {
+    const result = searchMessagesInputSchema.parse({
+      query: "�����",
+      since: "2026-12-01T00:00:00Z",
+      until: "2026-12-31T23:59:59Z",
+      hasAttachments: true,
+    });
+
+    expect(result.hasAttachments).toBe(true);
+    expect(result.limit).toBe(25);
+  });
+
+  it("rejects an inverted period", () => {
+    const result = searchMessagesInputSchema.safeParse({
+      query: "�����",
+      since: "2026-12-31T00:00:00Z",
+      until: "2026-12-01T00:00:00Z",
+    });
+
+    expect(result.success).toBe(false);
+  });
+
+  it("compares instants across offsets", () => {
+    const result = searchMessagesInputSchema.safeParse({
+      query: "�����",
+      since: "2026-12-01T12:00:00+03:00",
+      until: "2026-12-01T10:00:00Z",
+    });
+
+    expect(result.success).toBe(true);
   });
 });

@@ -6,6 +6,7 @@ import {
   minuteOfDayInZone,
   parseMinuteOfDay,
   parseNaturalDate,
+  zonedDateInputToInstant,
 } from "./datetimes";
 
 const REF = new Date("2026-12-14T09:00:00.000Z");
@@ -85,5 +86,22 @@ describe("minute helpers", () => {
   it("compares instants", () => {
     expect(isFutureInstant("2026-12-14T10:00:00.000Z", REF)).toBe(true);
     expect(isFutureInstant("2026-12-14T08:00:00.000Z", REF)).toBe(false);
+  });
+});
+
+describe("zonedDateInputToInstant", () => {
+  it("maps a local day to UTC in a fixed-offset zone", () => {
+    expect(zonedDateInputToInstant("2026-12-01", MOSCOW, "start")).toBe("2026-11-30T21:00:00.000Z");
+    expect(zonedDateInputToInstant("2026-12-01", MOSCOW, "end")).toBe("2026-12-01T20:59:59.000Z");
+  });
+
+  it("honours summer time", () => {
+    expect(zonedDateInputToInstant("2026-07-01", "Europe/Berlin", "start")).toBe(
+      "2026-06-30T22:00:00.000Z",
+    );
+  });
+
+  it("rejects malformed input", () => {
+    expect(zonedDateInputToInstant("01.12.2026", MOSCOW)).toBeNull();
   });
 });

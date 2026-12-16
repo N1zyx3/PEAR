@@ -799,6 +799,20 @@ export const messagesRouter = router({
     if (input.authorId) {
       conditions.push(Prisma.sql`m."authorId" = ${input.authorId}`);
     }
+    if (input.since) {
+      conditions.push(Prisma.sql`m."createdAt" >= ${new Date(input.since)}`);
+    }
+    if (input.until) {
+      conditions.push(Prisma.sql`m."createdAt" <= ${new Date(input.until)}`);
+    }
+    if (input.hasAttachments) {
+      conditions.push(
+        Prisma.sql`EXISTS (
+          SELECT 1 FROM "attachments" a
+          WHERE a."messageId" = m."id" AND a."status" = 'READY'
+        )`,
+      );
+    }
     if (cursor) {
       conditions.push(Prisma.sql`(m."createdAt", m."id") < (${cursor.createdAt}, ${cursor.id})`);
     }

@@ -56,6 +56,45 @@ export function timezoneOffsetMinutes(timezone: string, date: Date): number {
   return Math.round((asUtc - date.getTime()) / 60_000);
 }
 
+/**
+ * Turns a `<input type="date">` value (YYYY-MM-DD) into a UTC instant that
+ * represents the start or the end of that day *in the user's IANA zone*.
+ * The offset is resolved twice so DST transitions land on the right side.
+ */
+export function zonedDateInputToInstant(
+  value: string,
+  timezone: string,
+  edge: "start" | "end" = "start",
+): string | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  if (!match) {
+    return null;
+  }
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day)) {
+    return null;
+  }
+
+  const wallClockAsUtc = Date.UTC(
+    year,
+    month - 1,
+    day,
+    edge === "end" ? 23 : 0,
+    edge === "end" ? 59 : 0,
+    edge === "end" ? 59 : 0,
+  );
+
+  let instant = wallClockAsUtc;
+  for (let pass = 0; pass < 2; pass += 1) {
+    instant = wallClockAsUtc - timezoneOffsetMinutes(timezone, new Date(instant)) * 60_000;
+  }
+
+  return new Date(instant).toISOString();
+}
+
 export interface ParseNaturalDateOptions {
   /** Moment the text was typed; defaults to now. */
   refDate?: Date;
