@@ -3,6 +3,7 @@ import { registerInputSchema } from "@pear/shared";
 
 import { auth } from "@/server/auth";
 import { INVITE_HEADER } from "@/server/auth-hooks";
+import { consumeRateLimit } from "@/server/rate-limit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -12,6 +13,22 @@ function jsonError(message: string, code: string, status = 400): Response {
 }
 
 export async function POST(request: Request): Promise<Response> {
+  const forwarded = request.headers.get("x-forwarded-for");
+  const ip = forwarded?.split(",")[0]?.trim() || request.headers.get("x-real-ip") || "unknown";
+  const limit = await consumeRateLimit({
+    scope: "auth.register",
+    identifier: ip,
+    limit: 10,
+    windowSeconds: 60,
+  });
+
+  if (!limit.allowed) {
+    return Response.json(
+      { message: "Слишком много попыток регистрации", code: "RATE_LIMITED" },
+      { status: 429, headers: { "retry-after": String(limit.retryAfterSeconds) } },
+    );
+  }
+
   let payload: unknown;
 
   try {

@@ -17,18 +17,25 @@ import {
   searchMessagesInputSchema,
   userRoom,
   type MessageContent,
+  type Permission,
 } from "@pear/shared";
 
-import { canReadChat, loadChat, requireChatMembership } from "../../chat-access";
+import {
+  canReadChat,
+  channelPermissions,
+  loadChat,
+  requireChatMembership,
+} from "../../chat-access";
 import { publishToRoom } from "../../events";
 import { queueLinkPreviewForMessage } from "../../link-previews";
 import { messageInclude, toMessageDto, type MessageWithRelations } from "../../message-dto";
 import { fanOutMessageNotifications } from "../../notifications";
+import { enforceRateLimit } from "../../rate-limit";
 import { decodeMessageCursor, encodeMessageCursor } from "../cursor";
 import { protectedProcedure, router } from "../trpc";
 
-function assertCanSend(actor: Parameters<typeof hasPermission>[0]) {
-  if (!hasPermission(actor, "send_messages")) {
+function assertCanSend(effective: ReadonlySet<Permission>) {
+  if (!effective.has("send_messages")) {
     throw new TRPCError({ code: "FORBIDDEN", message: "Нет права отправлять сообщения" });
   }
 }
@@ -37,8 +44,12 @@ function assertCanModerate(
   actor: Parameters<typeof hasPermission>[0],
   authorId: string,
   userId: string,
+  effective?: ReadonlySet<Permission>,
 ) {
-  return authorId === userId || hasPermission(actor, "manage_messages");
+  const canManage = effective
+    ? effective.has("manage_messages")
+    : hasPermission(actor, "manage_messages");
+  return authorId === userId || canManage;
 }
 
 async function loadMessage(db: PrismaClient, messageId: string) {
@@ -63,6 +74,7 @@ async function validateMentions(input: {
   chatMemberIds: Set<string>;
   actor: Parameters<typeof hasPermission>[0];
   content: MessageContent;
+  effective?: ReadonlySet<Permission>;
 }) {
   const mentions = extractMessageMentions(input.content);
   const rows: {
@@ -95,7 +107,10 @@ async function validateMentions(input: {
     }
 
     if (mention.type === "ROLE") {
-      if (!hasPermission(input.actor, "mention_roles") && !input.actor.isOwner) {
+      const canMentionRoles = input.effective
+        ? input.effective.has("mention_roles")
+        : hasPermission(input.actor, "mention_roles");
+      if (!canMentionRoles && !input.actor.isOwner) {
         throw new TRPCError({ code: "FORBIDDEN", message: "Нет права упоминать роли" });
       }
 
@@ -111,7 +126,10 @@ async function validateMentions(input: {
       continue;
     }
 
-    if (!hasPermission(input.actor, "mention_everyone") && !input.actor.isOwner) {
+    const canMentionEveryone = input.effective
+      ? input.effective.has("mention_everyone")
+      : hasPermission(input.actor, "mention_everyone");
+    if (!canMentionEveryone && !input.actor.isOwner) {
       throw new TRPCError({ code: "FORBIDDEN", message: "Нет права упоминать всех" });
     }
 
@@ -187,7 +205,15 @@ export const messagesRouter = router({
     const userId = ctx.session.user.id;
     const chat = await loadChat(ctx.db, input.chatId, ctx.membership.workspaceId);
     requireChatMembership(chat, userId);
-    assertCanSend(ctx.actor);
+    const roleIds = ctx.membership.roles.map(({ role }) => role.id);
+    const effective = channelPermissions(ctx.actor, roleIds, chat);
+    assertCanSend(effective);
+    await enforceRateLimit({
+      scope: "messages.send",
+      identifier: userId,
+      limit: 30,
+      windowSeconds: 10,
+    });
 
     const existing = await ctx.db.message.findUnique({
       where: { authorId_clientId: { authorId: userId, clientId: input.clientId } },
@@ -237,7 +263,7 @@ export const messagesRouter = router({
     }
 
     if (input.attachmentIds.length > 0) {
-      if (!hasPermission(ctx.actor, "attach_files")) {
+      if (!effective.has("attach_files")) {
         throw new TRPCError({ code: "FORBIDDEN", message: "Нет права прикреплять файлы" });
       }
 
@@ -270,7 +296,7 @@ export const messagesRouter = router({
 
     const slideAttachmentIds = input.slideDeck?.slideAttachmentIds ?? [];
     if (input.slideDeck && slideAttachmentIds.length > 0) {
-      if (!hasPermission(ctx.actor, "attach_files")) {
+      if (!effective.has("attach_files")) {
         throw new TRPCError({ code: "FORBIDDEN", message: "Нет права прикреплять файлы" });
       }
 
@@ -305,6 +331,7 @@ export const messagesRouter = router({
       chatMemberIds: new Set(chat.members.map((member) => member.userId)),
       actor: ctx.actor,
       content: input.content,
+      effective,
     });
 
     const now = new Date();
@@ -541,20 +568,22 @@ export const messagesRouter = router({
       throw new TRPCError({ code: "NOT_FOUND", message: "Сообщение не найдено" });
     }
 
-    requireChatMembership(
-      await loadChat(ctx.db, existing.chatId, ctx.membership.workspaceId),
-      userId,
+    const chat = await loadChat(ctx.db, existing.chatId, ctx.membership.workspaceId);
+    requireChatMembership(chat, userId);
+    const effective = channelPermissions(
+      ctx.actor,
+      ctx.membership.roles.map(({ role }) => role.id),
+      chat,
     );
 
     if (existing.deletedAt) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "Сообщение удалено" });
     }
 
-    if (!assertCanModerate(ctx.actor, existing.authorId, userId)) {
+    if (!assertCanModerate(ctx.actor, existing.authorId, userId, effective)) {
       throw new TRPCError({ code: "FORBIDDEN", message: "Нельзя редактировать это сообщение" });
     }
 
-    const chat = await loadChat(ctx.db, existing.chatId, ctx.membership.workspaceId);
     const contentText = messageContentToText(input.content);
     const mentionRows = await validateMentions({
       db: ctx.db,
@@ -562,6 +591,7 @@ export const messagesRouter = router({
       chatMemberIds: new Set(chat.members.map((member) => member.userId)),
       actor: ctx.actor,
       content: input.content,
+      effective,
     });
 
     const message = await ctx.db.$transaction(async (tx) => {
@@ -609,12 +639,18 @@ export const messagesRouter = router({
       throw new TRPCError({ code: "NOT_FOUND", message: "Сообщение не найдено" });
     }
 
-    requireChatMembership(
-      await loadChat(ctx.db, existing.chatId, ctx.membership.workspaceId),
-      userId,
+    const chat = await loadChat(ctx.db, existing.chatId, ctx.membership.workspaceId);
+    requireChatMembership(chat, userId);
+    const effective = channelPermissions(
+      ctx.actor,
+      ctx.membership.roles.map(({ role }) => role.id),
+      chat,
     );
 
-    if (!existing.deletedAt && !assertCanModerate(ctx.actor, existing.authorId, userId)) {
+    if (
+      !existing.deletedAt &&
+      !assertCanModerate(ctx.actor, existing.authorId, userId, effective)
+    ) {
       throw new TRPCError({ code: "FORBIDDEN", message: "Нельзя удалить это сообщение" });
     }
 
@@ -654,12 +690,15 @@ export const messagesRouter = router({
       throw new TRPCError({ code: "NOT_FOUND", message: "Сообщение не найдено" });
     }
 
-    requireChatMembership(
-      await loadChat(ctx.db, existing.chatId, ctx.membership.workspaceId),
-      userId,
+    const chat = await loadChat(ctx.db, existing.chatId, ctx.membership.workspaceId);
+    requireChatMembership(chat, userId);
+    const effective = channelPermissions(
+      ctx.actor,
+      ctx.membership.roles.map(({ role }) => role.id),
+      chat,
     );
 
-    if (!hasPermission(ctx.actor, "pin_messages")) {
+    if (!effective.has("pin_messages")) {
       throw new TRPCError({ code: "FORBIDDEN", message: "Нет права закреплять сообщения" });
     }
 
@@ -759,6 +798,12 @@ export const messagesRouter = router({
   search: protectedProcedure.input(searchMessagesInputSchema).query(async ({ ctx, input }) => {
     const userId = ctx.session.user.id;
     const workspaceId = ctx.membership.workspaceId;
+    await enforceRateLimit({
+      scope: "messages.search",
+      identifier: userId,
+      limit: 60,
+      windowSeconds: 60,
+    });
 
     const memberChats = await ctx.db.chatMember.findMany({
       where: { userId, chat: { workspaceId } },

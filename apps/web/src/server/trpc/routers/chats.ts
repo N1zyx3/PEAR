@@ -23,6 +23,7 @@ import {
   type ChatSummaryDto,
   type ChatWithDetail,
 } from "../../chat-dto";
+import { channelPermissions } from "../../chat-access";
 import { publishToRoom } from "../../events";
 import { messageAuthorSelect } from "../../message-dto";
 import { protectedProcedure, router } from "../trpc";
@@ -153,7 +154,12 @@ export const chatsRouter = router({
     ]);
 
     const manager = membership?.role === "OWNER" || membership?.role === "ADMIN";
-    const workspaceManager = ctx.actor.isOwner || hasPermission(ctx.actor, "manage_channels");
+    const effective = channelPermissions(
+      ctx.actor,
+      ctx.membership.roles.map(({ role }) => role.id),
+      chat,
+    );
+    const workspaceManager = ctx.actor.isOwner || effective.has("manage_channels");
 
     return {
       chat: toChatSummary(chat, {
@@ -163,11 +169,11 @@ export const chatsRouter = router({
         membership,
       }),
       permissions: {
-        canSend: Boolean(membership) && hasPermission(ctx.actor, "send_messages"),
-        canAttach: Boolean(membership) && hasPermission(ctx.actor, "attach_files"),
+        canSend: Boolean(membership) && effective.has("send_messages"),
+        canAttach: Boolean(membership) && effective.has("attach_files"),
         canManage: chat.type !== "DM" && (manager || workspaceManager),
-        canPin: hasPermission(ctx.actor, "pin_messages"),
-        canManageMessages: hasPermission(ctx.actor, "manage_messages"),
+        canPin: effective.has("pin_messages"),
+        canManageMessages: effective.has("manage_messages"),
       },
       notificationLevel: membership?.notificationLevel ?? null,
       pinned: pinned.map((message) => ({

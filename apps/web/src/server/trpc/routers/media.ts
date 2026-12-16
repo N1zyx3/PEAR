@@ -9,8 +9,14 @@ import {
   mediaUploadInputSchema,
 } from "@pear/shared";
 
-import { canReadChat, loadChat, requireChatMembership } from "../../chat-access";
+import {
+  canReadChat,
+  channelPermissions,
+  loadChat,
+  requireChatMembership,
+} from "../../chat-access";
 import { cleanupOrphanAttachments } from "../../media-cleanup";
+import { enforceRateLimit } from "../../rate-limit";
 import { toAttachmentDto } from "../../media-dto";
 import {
   limitForKind,
@@ -50,9 +56,21 @@ export const mediaRouter = router({
       const chat = await loadChat(ctx.db, input.chatId, ctx.membership.workspaceId);
       requireChatMembership(chat, userId);
 
-      if (!hasPermission(ctx.actor, "attach_files")) {
+      const effective = channelPermissions(
+        ctx.actor,
+        ctx.membership.roles.map(({ role }) => role.id),
+        chat,
+      );
+      if (!effective.has("attach_files")) {
         throw new TRPCError({ code: "FORBIDDEN", message: "Нет права прикреплять файлы" });
       }
+
+      await enforceRateLimit({
+        scope: "media.createUpload",
+        identifier: userId,
+        limit: 60,
+        windowSeconds: 60,
+      });
 
       if (chat.archivedAt) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "Чат заархивирован" });
