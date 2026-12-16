@@ -27,7 +27,11 @@
     "db:validate": "pnpm --filter @pear/db validate",
     "db:studio": "pnpm --filter @pear/db studio",
     "infra:up": "docker compose -f infra/compose.dev.yml up -d",
-    "infra:down": "docker compose -f infra/compose.dev.yml down"
+    "infra:down": "docker compose -f infra/compose.dev.yml down",
+    "prod:up": "docker compose -f infra/compose.yml --env-file .env.production up -d --build",
+    "prod:down": "docker compose -f infra/compose.yml --env-file .env.production down",
+    "prod:migrate": "docker compose -f infra/compose.yml --env-file .env.production run --rm migrate",
+    "backup:run": "docker compose -f infra/compose.yml --env-file .env.production exec backup /bin/sh /scripts/backup.sh"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

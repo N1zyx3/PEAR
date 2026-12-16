@@ -1,0 +1,11 @@
+node_modules
+**/node_modules
+.git
+.next
+**/.next
+**/src/generated
+.env
+.env.*
+!.env.example
+!.env.production.example
+infra/backups
