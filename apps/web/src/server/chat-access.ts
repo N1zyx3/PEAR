@@ -1,5 +1,12 @@
 import { TRPCError } from "@trpc/server";
 import type { PrismaClient } from "@pear/db";
+import {
+  collectPermissions,
+  PERMISSIONS,
+  resolveChannelPermissions,
+  type ActorLike,
+  type Permission,
+} from "@pear/shared";
 
 import { chatDetailInclude, type ChatWithDetail } from "./chat-dto";
 
@@ -26,6 +33,23 @@ export function canReadChat(chat: ChatWithDetail, userId: string): boolean {
     chat.members.some((member) => member.userId === userId) ||
     (chat.type === "CHANNEL" && !chat.isPrivate)
   );
+}
+
+/**
+ * Workspace permissions reduced/extended by per-channel role overrides. The
+ * workspace owner bypasses overrides so a misconfigured deny can never lock
+ * them out of their own installation.
+ */
+export function channelPermissions(
+  actor: ActorLike,
+  roleIds: Iterable<string>,
+  chat: Pick<ChatWithDetail, "overrides">,
+): Set<Permission> {
+  if (actor.isOwner) {
+    return new Set(PERMISSIONS);
+  }
+
+  return resolveChannelPermissions([...collectPermissions(actor.roles)], roleIds, chat.overrides);
 }
 
 export function chatMembership(chat: ChatWithDetail, userId: string) {

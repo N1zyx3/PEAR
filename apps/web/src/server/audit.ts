@@ -16,6 +16,12 @@ export const AuditAction = {
   ChatUpdated: "chat.updated",
   ChatMemberAdded: "chat.member_added",
   ChatMemberRemoved: "chat.member_removed",
+  MemberBanned: "member.banned",
+  MemberUnbanned: "member.unbanned",
+  ChannelOverrideUpdated: "channel.override_updated",
+  ChannelOverrideDeleted: "channel.override_deleted",
+  ChannelArchived: "channel.archived",
+  ChannelRestored: "channel.restored",
 } as const;
 
 export type AuditActionName = (typeof AuditAction)[keyof typeof AuditAction];

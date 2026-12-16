@@ -29,6 +29,7 @@ export const chatDetailInclude = {
       attachments: { where: { status: "READY" }, select: attachmentSelect },
     },
   },
+  overrides: true,
 } satisfies Prisma.ChatInclude;
 
 export type ChatWithDetail = Prisma.ChatGetPayload<{ include: typeof chatDetailInclude }>;

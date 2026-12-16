@@ -230,6 +230,16 @@ subscriber.on("message", (channel, raw) => {
     if (!envelope.room || !envelope.event) {
       return;
     }
+
+    if (envelope.event === RealtimeEvent.MemberBanned) {
+      const payload = envelope.payload as { userId?: unknown } | null;
+      if (typeof payload?.userId === "string") {
+        io.to(userRoom(payload.userId)).emit(envelope.event, envelope.payload);
+        io.in(userRoom(payload.userId)).disconnectSockets(true);
+      }
+      return;
+    }
+
     io.to(envelope.room).emit(envelope.event, envelope.payload);
   } catch (error) {
     console.error("[realtime] malformed event", error);
