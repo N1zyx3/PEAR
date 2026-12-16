@@ -11,7 +11,7 @@
 
 ## Project Navigation
 
-- `apps/web/src/app` — маршруты: `/setup`, `/login`, `/join/[code]`, workspace console, `/api/auth`, `/api/register`, `/api/trpc`.
+- `apps/web/src/app` — маршруты: `/setup`, `/login`, `/join/[code]`, workspace console, `/~offline`, `/api/auth`, `/api/register`, `/api/trpc`, `/manifest.webmanifest`, `/serwist/sw.js`.
 - `apps/web/src/server/auth.ts` — Better Auth: Prisma adapter, username plugin, rate limit, database hooks.
 - `apps/web/src/server/auth-hooks.ts` — bootstrap workspace, инвайты, компенсация неудачной регистрации, бан сессий.
 - `apps/web/src/server/trpc` — контекст, protected/permission procedures и роутеры `workspace`, `members`, `roles`, `invites`, `profile`, `audit`, `chats`, `messages`, `media`, `realtime`.
@@ -21,6 +21,9 @@
 - `apps/web/src/server/events.ts` — публикация конвертов в Redis-канал `pear:events`.
 - `apps/realtime/src/index.ts` — Socket.IO, HMAC-рукопожатие, комнаты, presence/typing.
 - `apps/web/src/components/chat-console.tsx` — чат-интерфейс, optimistic UI, загрузка/запись вложений; `media-attachments.tsx` — картинки, видео, waveform-плеер, файлы; `rich-messages.tsx` — опросы, слайд-колоды с viewer и карточки link previews; `realtime-provider.tsx` — сокет-клиент.
+- `apps/web/src/components/workspace-console.tsx`, `command-palette.tsx`, `search-panel.tsx`, `onboarding-dialog.tsx`, `member-card.tsx` — оболочка с боковым рельсом/нижней навигацией, `Ctrl/Cmd+K`, расширенный поиск, первый запуск, карточка участника.
+- `apps/web/src/components/ui/primitives.tsx`, `globals.css` — дизайн-система и токены; `lib/preferences.ts`, `lib/sound.ts` — звук/анимации/сканлайны на устройстве.
+- `apps/web/src/app/sw.ts`, `app/serwist/[path]/route.ts`, `manifest.ts`, `components/pwa-provider.tsx`, `outbox-provider.tsx`, `lib/offline-store.ts` — Serwist-воркер, push/клик по уведомлению, манифест, офлайн-кэш и очередь отправки.
 - `packages/shared/src/messages.ts`, `realtime.ts`, `chats.ts` — AST сообщений, контракты событий, схемы чатов; `media.ts` — типы, лимиты, MIME и URL вложений; `polls.ts`, `slides.ts`, `link-previews.ts` — опросы, колоды и SSRF-проверки ссылок.
 - `apps/web/src/server/trpc/routers/polls.ts` — голосование и закрытие опросов; `server/link-previews.ts` — OG-загрузка воркером и публикация `link-preview:updated`; `app/api/link-previews/[previewId]/image/route.ts` — защищённая выдача картинки превью.
 - `packages/shared/src/permissions.ts` — список прав и permission engine (юнит-тесты рядом).

@@ -2,7 +2,7 @@
 
 Приватный self-hosted мессенджер для друзей и небольшой команды в эстетике советского ретрофутуризма: текст, фото, видео, аудио, слайды, роли с `@`-рассылкой и умный ввод дат.
 
-> **Статус: этап 5 «Слайды и опросы».** Опросы в реальном времени, слайд-колоды с полноэкранным viewer, панель закреплённых сообщений и безопасные link previews. Этапы 1–4 — готовы: Better Auth, инвайты, роли, permission engine, аудит, чаты/сообщения, realtime, поиск, медиа, уведомления, Web Push и отложенная отправка.
+> **Статус: этап 6 «Дизайн и PWA».** Дизайн-система и адаптив под три раскладки, command palette (`Ctrl/Cmd+K`), настройки звука и анимаций, офлайн-кэш сообщений с очередью отправки, Serwist-воркер, манифест и установка приложения. Этапы 1–5 — готовы: Better Auth, инвайты, роли, permission engine, аудит, чаты/сообщения, realtime, поиск, медиа, уведомления, Web Push, отложенная отправка, опросы, слайды и link previews.
 
 Полный план: [`IMPLEMENTATION_PLAN.md`](./IMPLEMENTATION_PLAN.md).
 
@@ -20,7 +20,7 @@
 | Инфраструктура | Redis 8, MinIO (S3 API), Docker Compose                                          |
 | Валидация      | Zod 4                                                                            |
 | Качество       | ESLint 10, Prettier, Vitest, GitHub Actions                                      |
-| Будущее        | Serwist, PWA                                                                     |
+| PWA            | Serwist (Turbopack), IndexedDB outbox/кэш, Web App Manifest                      |
 
 ## Структура
 
@@ -29,9 +29,9 @@ pear/
 ├─ apps/
 │  ├─ web/                 # Next.js: UI, /api/auth, /api/register, /api/trpc
 │  │  └─ src/
-│  │     ├─ app/           # setup, login, join/[code], workspace console, /api/media, /api/maintenance
-│  │     ├─ components/    # вход/регистрация, консоль, чаты, медиа, уведомления, realtime-provider
-│  │     ├─ lib/           # authClient и tRPC-клиент
+│  │     ├─ app/           # setup, login, join/[code], workspace console, /~offline, manifest, /serwist/sw.js
+│  │     ├─ components/    # вход/регистрация, консоль, чаты, медиа, уведомления, ui-примитивы, palette, PWA
+│  │     ├─ lib/           # authClient, tRPC, настройки, звук, offline-store (IndexedDB)
 │  │     └─ server/        # auth, tRPC-роутеры, DTO, Redis-события, аудит, push, maintenance
 │  ├─ realtime/            # Socket.IO: auth, комнаты, presence, typing
 │  └─ worker/              # тик maintenance: отложенные сообщения, напоминания, push
