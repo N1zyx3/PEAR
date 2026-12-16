@@ -22,6 +22,7 @@ export const RealtimeEvent = {
   ReminderFired: "reminder:fired",
   PollUpdated: "poll:updated",
   LinkPreviewUpdated: "link-preview:updated",
+  MemberBanned: "member:banned",
 } as const;
 
 export type RealtimeEventName = (typeof RealtimeEvent)[keyof typeof RealtimeEvent];
@@ -154,6 +155,12 @@ export interface ReminderFiredPayload {
   chatId: string | null;
   note: string | null;
   remindAt: string;
+}
+
+export interface MemberBannedPayload {
+  userId: string;
+  membershipId: string;
+  reason: string | null;
 }
 
 export interface SocketAuthTokenPayload {
