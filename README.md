@@ -2,7 +2,7 @@
 
 Приватный self-hosted мессенджер для друзей и небольшой команды в эстетике советского ретрофутуризма: текст, фото, видео, аудио, слайды, роли с `@`-рассылкой и умный ввод дат.
 
-> **Статус: этап 6 «Дизайн и PWA».** Дизайн-система и адаптив под три раскладки, command palette (`Ctrl/Cmd+K`), настройки звука и анимаций, офлайн-кэш сообщений с очередью отправки, Serwist-воркер, манифест и установка приложения. Этапы 1–5 — готовы: Better Auth, инвайты, роли, permission engine, аудит, чаты/сообщения, realtime, поиск, медиа, уведомления, Web Push, отложенная отправка, опросы, слайды и link previews.
+> **Статус: этап 7 «Админка и продакшн».** Управление участниками, ролями, инвайтами, каналами и правами ролей в каналах, баны с отзывом сессий и отключением realtime, сводная статистика, Redis rate limit, CSP/security-заголовки, production Compose с Caddy/TLS, резервное копирование и восстановление, health-мониторинг, нагрузочный скрипт и security review. Этапы 0–6 — готовы: фундамент, auth/инвайты/RBAC, чаты и realtime, медиа, уведомления/push/даты, опросы/слайды/link previews, дизайн-система и PWA.
 
 Полный план: [`IMPLEMENTATION_PLAN.md`](./IMPLEMENTATION_PLAN.md).
 
@@ -40,8 +40,16 @@ pear/
 │  ├─ db/                  # Prisma schema, миграции, ленивый клиент
 │  └─ shared/              # Zod-схемы, AST сообщений, права, env, realtime-контракты
 ├─ infra/
-│  └─ compose.dev.yml      # Postgres, Redis, MinIO
+│  ├─ compose.dev.yml      # Postgres, Redis, MinIO
+│  ├─ compose.yml          # production: Caddy, web, migrate, realtime, worker, backup
+│  ├─ caddy/Caddyfile      # TLS и reverse proxy (web + /socket.io + media)
+│  ├─ docker/              # Dockerfile'ы web, migrate, realtime/worker
+│  └─ scripts/             # backup.sh, restore.sh
 ├─ docs/
+│  ├─ ARCHITECTURE.md      # компоненты и потоки
+│  ├─ API.md               # tRPC, REST, realtime, rate limits
+│  ├─ RUNBOOK.md           # деплой, мониторинг, бэкапы, восстановление
+│  ├─ SECURITY.md          # security review и остаточные риски
 │  └─ adr/                 # архитектурные решения
 └─ .github/workflows/ci.yml
 ```
@@ -94,6 +102,9 @@ Dev и CI используют образ `bitnamilegacy/minio:2025.7.23-debian-
 | `pnpm db:validate`                           | Проверить `schema.prisma`             |
 | `pnpm db:studio`                             | Prisma Studio                         |
 | `pnpm infra:up` / `pnpm infra:down`          | Поднять/остановить dev-инфраструктуру |
+| `pnpm prod:up` / `pnpm prod:down`            | Production Compose с Caddy/TLS        |
+| `pnpm prod:migrate`                          | One-shot миграции в production        |
+| `pnpm backup:run`                            | Внеплановый backup БД и MinIO         |
 
 ## Переменные окружения
 
@@ -194,6 +205,17 @@ Dev и CI используют образ `bitnamilegacy/minio:2025.7.23-debian-
 
 Детали — в [ADR 0010](./docs/adr/0010-slides-polls-link-previews.md).
 
+## Админка и продакшн
+
+- **Участники:** раздел «Участники» показывает роли, часовой пояс, время последней активности, статус бана и причину. Владелец неприкосновенен; нельзя модерировать участника с равной или высшей ролью.
+- **Баны:** `members.ban` требует `ban_members`, удаляет все сессии пользователя, пишет аудит `member.banned` и через realtime-событие `member:banned` принудительно отключает активные сокеты. `members.unban` снимает бан.
+- **Каналы:** `admin.channels` и раздел «Каналы» позволяют менять параметры групп/каналов, архивировать/восстанавливать их и задавать `ChannelOverride` (allow/deny по ролям). Deny всегда приоритетнее allow, владелец workspace не ограничивается. Права применяются в отправке, вложениях, упоминаниях, закреплении и модерации.
+- **Статистика:** `admin.stats` и раздел «Админка» показывают участников, баны, роли, чаты по типам, сообщения, вложения по статусам и размерам, активные сессии, link previews и размер БД.
+- **Rate limit:** Redis-счётчики с фиксированным окном для регистрации, отправки, поиска, загрузок и открытия DM; slowmode канала сохраняется. При недоступности Redis лимитер работает fail-open, чтобы не блокировать чат.
+- **Развёртывание:** `infra/compose.yml` + `infra/caddy/Caddyfile` поднимают Caddy с автоматическим TLS, web (standalone, non-root), one-shot migrate, realtime, worker, PostgreSQL, Redis, MinIO, minio-init и backup. Скопируйте `.env.production.example` в `.env.production` и выполните `pnpm prod:up`.
+- **Бэкапы:** `infra/scripts/backup.sh` делает `pg_dump -Fc` и архив MinIO с retention; `restore.sh` требует `CONFIRM=restore`. Пошаговые инструкции, мониторинг, тестовое восстановление и нагрузочный скрипт — в [RUNBOOK.md](./docs/RUNBOOK.md).
+- **Безопасность:** CSP/HSTS/security-заголовки в приложении и Caddy, проверка загрузок, SSRF-защита link previews, аудит действий. Итоги review — в [SECURITY.md](./docs/SECURITY.md).
+
 ## CI
 
 `.github/workflows/ci.yml` запускает на каждый push/PR:
@@ -206,17 +228,13 @@ Dev и CI используют образ `bitnamilegacy/minio:2025.7.23-debian-
 
 ## Документация
 
-- [`docs/adr`](./docs/adr) — принятые архитектурные решения:
-  - отдельный realtime-сервис и протокол событий;
-  - Better Auth;
-  - единая модель `Chat`;
-  - UTC + IANA-таймзоны;
-  - AST сообщений и идемпотентная отправка;
-  - presigned upload и обработка медиа;
-  - уведомления, Web Push и отложенная отправка;
-  - опросы, слайды, закреплённое и link previews.
+- [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) — компоненты, потоки запросов, данные и развёртывание.
+- [`docs/API.md`](./docs/API.md) — tRPC-процедуры, REST-маршруты, realtime-события и rate limits.
+- [`docs/RUNBOOK.md`](./docs/RUNBOOK.md) — продакшн-деплой, обновления, мониторинг, бэкапы/восстановление, инциденты и нагрузка.
+- [`docs/SECURITY.md`](./docs/SECURITY.md) — матрица контролей, усиления этапа 7 и остаточные риски.
+- [`docs/adr`](./docs/adr) — принятые архитектурные решения (включая [ADR 0012](./docs/adr/0012-admin-and-production.md) об админке и продакшне).
 - [`AGENTS.md`](./AGENTS.md) — краткая карта проекта для ИИ-агентов.
 
 ## Дорожная карта
 
-Этапы 0–5 завершены. Следующий — **Улучшения интерфейса и PWA**: командная палитра, быстрые переходы, офлайн-режим и установка приложения.
+Этапы 0–7 завершены: MVP-1 готов. Следующий (опциональный) этап — мини-приложения в sandbox-iframe; см. [`IMPLEMENTATION_PLAN.md`](./IMPLEMENTATION_PLAN.md).
