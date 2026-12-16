@@ -6,10 +6,16 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { ChatConsole } from "@/components/chat-console";
+import { CommandPalette } from "@/components/command-palette";
 import { NotificationsPanel } from "@/components/notifications-panel";
+import { OnboardingDialog } from "@/components/onboarding-dialog";
+import { OutboxProvider, useOutbox } from "@/components/outbox-provider";
 import { RealtimeProvider } from "@/components/realtime-provider";
+import { SearchPanel } from "@/components/search-panel";
 import { TRPCProvider } from "@/components/trpc-provider";
+import { Dialog, Kbd, Switch } from "@/components/ui/primitives";
 import { authClient } from "@/lib/auth-client";
+import { setPreferences, usePreferences } from "@/lib/preferences";
 import { trpc } from "@/lib/trpc";
 import type { AppRouter } from "@/server/trpc/routers";
 
@@ -24,6 +30,7 @@ type SessionItem = RouterOutputs["profile"]["sessions"][number];
 type SectionId =
   | "chats"
   | "notifications"
+  | "search"
   | "overview"
   | "profile"
   | "members"
@@ -116,7 +123,9 @@ export function WorkspaceConsole() {
   return (
     <TRPCProvider>
       <RealtimeProvider>
-        <Console />
+        <OutboxProvider>
+          <Console />
+        </OutboxProvider>
       </RealtimeProvider>
     </TRPCProvider>
   );
@@ -128,9 +137,52 @@ function Console() {
   const [section, setSection] = useState<SectionId>("chats");
   const [openChatId, setOpenChatId] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [focusMessageId, setFocusMessageId] = useState<string | null>(null);
+  const { pendingCount } = useOutbox();
+  const preferences = usePreferences();
   const notifications = trpc.notifications.unreadCount.useQuery(undefined, {
     refetchInterval: 60_000,
   });
+
+  useEffect(() => {
+    // Deep links (`?section=search`, push notification `?chat=…`) are read on
+    // the client so the page itself stays a plain server component.
+    const timeout = window.setTimeout(() => {
+      const params = new URLSearchParams(window.location.search);
+      const linkedSection = params.get("section");
+      const linkedChat = params.get("chat");
+      const linkedMessage = params.get("message");
+
+      if (
+        linkedSection &&
+        [
+          "chats",
+          "notifications",
+          "search",
+          "overview",
+          "profile",
+          "members",
+          "roles",
+          "invites",
+          "audit",
+          "sessions",
+        ].includes(linkedSection)
+      ) {
+        setSection(linkedSection as SectionId);
+      }
+      if (linkedChat) {
+        setOpenChatId(linkedChat);
+        setSection("chats");
+      }
+      if (linkedMessage) {
+        setFocusMessageId(linkedMessage);
+      }
+    }, 0);
+
+    return () => window.clearTimeout(timeout);
+  }, []);
 
   useEffect(() => {
     if (!("serviceWorker" in navigator)) {
@@ -143,9 +195,12 @@ function Console() {
         return;
       }
 
-      const chatId = new URL(payload.url, window.location.origin).searchParams.get("chat");
+      const url = new URL(payload.url, window.location.origin);
+      const chatId = url.searchParams.get("chat");
+      const messageId = url.searchParams.get("message");
       if (chatId) {
         setOpenChatId(chatId);
+        setFocusMessageId(messageId);
         setSection("chats");
       }
     };
@@ -153,6 +208,31 @@ function Console() {
     navigator.serviceWorker.addEventListener("message", onMessage);
     return () => navigator.serviceWorker.removeEventListener("message", onMessage);
   }, []);
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setPaletteOpen((value) => !value);
+      }
+    }
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  function openChat(chatId: string, messageId?: string) {
+    setOpenChatId(chatId);
+    setFocusMessageId(messageId ?? null);
+    setSection("chats");
+  }
+
+  function navigate(next: string) {
+    setSection(next as SectionId);
+    if (next !== "chats") {
+      setMoreOpen(false);
+    }
+  }
 
   async function signOut() {
     setSigningOut(true);
@@ -194,6 +274,7 @@ function Console() {
       visible: true,
       badge: notifications.data?.total ?? 0,
     },
+    { id: "search", label: "Поиск", visible: true },
     { id: "overview", label: "Сводка", visible: true },
     { id: "profile", label: "Профиль", visible: true },
     { id: "members", label: "Участники", visible: true },
@@ -202,30 +283,66 @@ function Console() {
     { id: "audit", label: "Аудит", visible: granted.has("view_audit_log") },
     { id: "sessions", label: "Сессии", visible: true },
   ];
+  const visibleTabs = tabs.filter((tab) => tab.visible);
+  const activeTab = tabs.find((tab) => tab.id === section);
+  // Four destinations fit a phone thumb row; everything else lives in "Ещё".
+  const mobileTabs = visibleTabs.slice(0, 4);
+
+  const paletteSections = visibleTabs.map((tab) => ({ id: tab.id, label: tab.label }));
 
   return (
-    <main className="relative z-10 mx-auto flex min-h-dvh w-full max-w-6xl flex-col gap-6 px-4 py-6 sm:px-8 lg:py-10">
+    <main
+      className="relative z-10 mx-auto flex min-h-dvh w-full max-w-7xl flex-col gap-5 px-4 pb-28 pt-5 sm:px-6 lg:gap-6 lg:px-8 lg:pb-10 lg:pt-8"
+      id="main-content"
+    >
+      <a className="skip-link" href="#workspace-content">
+        К содержанию
+      </a>
+
+      <OnboardingDialog
+        onComplete={() => undefined}
+        onOpenNotifications={() => setSection("notifications")}
+        user={data.user}
+      />
+
+      <CommandPalette
+        onNavigate={navigate}
+        onOpenChange={setPaletteOpen}
+        onOpenChat={openChat}
+        onSignOut={() => void signOut()}
+        open={paletteOpen}
+        sections={paletteSections}
+      />
+
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-olive-700/70 pb-4">
-        <div className="flex items-center gap-3">
-          <span className="grid size-10 place-items-center border border-phosphor/50 bg-olive-900 font-mono text-lg text-phosphor phosphor-glow">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="grid size-10 shrink-0 place-items-center border border-phosphor/50 bg-olive-900 font-mono text-lg text-phosphor phosphor-glow">
             Г
           </span>
-          <div className="leading-tight">
-            <p className="font-display text-lg tracking-[0.18em] text-paper">
+          <div className="min-w-0 leading-tight">
+            <p className="truncate font-display text-lg tracking-[0.18em] text-paper">
               {data.workspace.name}
             </p>
-            <p className="font-mono text-[10px] uppercase tracking-[0.28em] text-paper-dim">
+            <p className="truncate font-mono text-[10px] uppercase tracking-[0.28em] text-paper-dim">
               {data.user.displayName ?? data.user.name}
               {data.user.username ? ` @${data.user.username}` : ""}
               {data.membership.isOwner ? " · владелец" : ""}
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          <span className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.2em] text-paper-dim">
-            <span className="status-lamp size-1.5 rounded-full bg-patina" aria-hidden="true" />
-            этап 4 · уведомления
-          </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            aria-keyshortcuts="Control+K Meta+K"
+            className={`${ghostButtonClass} inline-flex items-center gap-1.5`}
+            onClick={() => setPaletteOpen(true)}
+            type="button"
+          >
+            Палитра
+            <span aria-hidden="true" className="hidden items-center gap-0.5 sm:inline-flex">
+              <Kbd>ctrl</Kbd>
+              <Kbd>k</Kbd>
+            </span>
+          </button>
           <button
             className={ghostButtonClass}
             disabled={signingOut}
@@ -237,62 +354,154 @@ function Console() {
         </div>
       </header>
 
-      <nav aria-label="Разделы workspace" className="flex flex-wrap gap-1.5">
-        {tabs
-          .filter((tab) => tab.visible)
-          .map((tab) => (
+      <div className="flex min-h-0 flex-1 flex-col gap-5 lg:flex-row lg:items-start lg:gap-6">
+        <aside className="hidden shrink-0 lg:sticky lg:top-6 lg:block lg:w-52">
+          <p className="mb-2 px-1 font-mono text-[9px] uppercase tracking-[0.24em] text-paper-dim/70">
+            Терминал
+          </p>
+          <nav aria-label="Разделы workspace" className="flex flex-col gap-1">
+            {visibleTabs.map((tab) => (
+              <button
+                aria-current={section === tab.id ? "page" : undefined}
+                className={
+                  section === tab.id
+                    ? "flex items-center justify-between gap-2 border border-phosphor/60 bg-phosphor/10 px-3 py-2 text-left font-mono text-[10px] uppercase tracking-[0.18em] text-phosphor"
+                    : "flex items-center justify-between gap-2 border border-transparent px-3 py-2 text-left font-mono text-[10px] uppercase tracking-[0.18em] text-paper-dim transition-colors hover:border-olive-700 hover:text-paper focus-ring"
+                }
+                key={tab.id}
+                onClick={() => setSection(tab.id)}
+                type="button"
+              >
+                <span>{tab.label}</span>
+                {tab.badge && tab.badge > 0 ? (
+                  <span className="border border-rust/50 bg-rust/15 px-1 font-mono text-[9px] text-rust">
+                    {tab.badge > 99 ? "99+" : tab.badge}
+                  </span>
+                ) : null}
+              </button>
+            ))}
+          </nav>
+          <div className="mt-4 border border-olive-700/60 bg-olive-950/50 px-2 py-2 font-mono text-[9px] uppercase leading-relaxed tracking-[0.14em] text-paper-dim">
+            <p className={pendingCount > 0 ? "text-phosphor-dim" : "text-patina"}>
+              {pendingCount > 0 ? `очередь · ${pendingCount}` : "канал синхронен"}
+            </p>
+            <p className="mt-1 text-paper-dim/70">
+              {preferences.motion === "reduced" ? "анимации выкл." : "анимации вкл."}
+            </p>
+          </div>
+        </aside>
+
+        <div className="min-w-0 flex-1" id="workspace-content" tabIndex={-1}>
+          <h1 className="sr-only">{activeTab?.label ?? "Рабочее пространство"}</h1>
+
+          {section === "chats" ? (
+            <ChatConsole
+              currentUser={data.user}
+              focusMessageId={focusMessageId}
+              granted={granted}
+              initialChatId={openChatId}
+              key={`${openChatId ?? "default"}:${focusMessageId ?? ""}`}
+            />
+          ) : null}
+          {section === "notifications" ? (
+            <NotificationsPanel onOpenChat={openChat} timezone={data.user.timezone} />
+          ) : null}
+          {section === "search" ? (
+            <SearchPanel onOpenChat={openChat} timezone={data.user.timezone} />
+          ) : null}
+          {section === "overview" ? <OverviewSection data={data} /> : null}
+          {section === "profile" ? <ProfileSection user={data.user} /> : null}
+          {section === "members" ? (
+            <MembersSection currentUserId={data.user.id} granted={granted} />
+          ) : null}
+          {section === "roles" ? <RolesSection granted={granted} /> : null}
+          {section === "invites" ? <InvitesSection /> : null}
+          {section === "audit" ? <AuditSection /> : null}
+          {section === "sessions" ? <SessionsSection /> : null}
+        </div>
+      </div>
+
+      <footer className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-olive-700/70 pt-4 font-mono text-[10px] uppercase tracking-[0.2em] text-paper-dim">
+        <span>Гражданское Ретранслирующее Устройство · 2026</span>
+        <span className="text-phosphor-dim">v0.6.0 · этап 6 · дизайн и PWA</span>
+      </footer>
+
+      <nav
+        aria-label="Мобильная навигация"
+        className="safe-bottom fixed inset-x-0 bottom-0 z-20 border-t border-olive-700 bg-void/95 px-1 pt-1 backdrop-blur lg:hidden"
+      >
+        <div className="mx-auto grid w-full max-w-xl grid-cols-5">
+          {mobileTabs.map((tab) => (
             <button
               aria-current={section === tab.id ? "page" : undefined}
               className={
                 section === tab.id
-                  ? "border border-phosphor/60 bg-phosphor/10 px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.2em] text-phosphor"
-                  : ghostButtonClass
+                  ? "flex flex-col items-center gap-0.5 px-1 py-2 font-mono text-[9px] uppercase tracking-[0.1em] text-phosphor"
+                  : "flex flex-col items-center gap-0.5 px-1 py-2 font-mono text-[9px] uppercase tracking-[0.1em] text-paper-dim focus-ring"
               }
               key={tab.id}
               onClick={() => setSection(tab.id)}
               type="button"
             >
-              {tab.label}
+              <span aria-hidden="true" className="text-sm leading-none">
+                {tab.id === "chats"
+                  ? "▤"
+                  : tab.id === "notifications"
+                    ? "◉"
+                    : tab.id === "search"
+                      ? "⌕"
+                      : "▦"}
+              </span>
+              <span>{tab.label}</span>
               {tab.badge && tab.badge > 0 ? (
-                <span className="ml-1.5 border border-rust/50 bg-rust/15 px-1 font-mono text-[9px] text-rust">
+                <span className="border border-rust/50 bg-rust/15 px-1 text-[8px] text-rust">
                   {tab.badge > 99 ? "99+" : tab.badge}
                 </span>
               ) : null}
             </button>
           ))}
+          <button
+            className="flex flex-col items-center gap-0.5 px-1 py-2 font-mono text-[9px] uppercase tracking-[0.1em] text-paper-dim focus-ring"
+            onClick={() => setMoreOpen(true)}
+            type="button"
+          >
+            <span aria-hidden="true" className="text-sm leading-none">
+              ⋯
+            </span>
+            <span>Ещё</span>
+          </button>
+        </div>
       </nav>
 
-      {section === "chats" ? (
-        <ChatConsole
-          currentUser={data.user}
-          granted={granted}
-          initialChatId={openChatId}
-          key={openChatId ?? "default"}
-        />
-      ) : null}
-      {section === "notifications" ? (
-        <NotificationsPanel
-          onOpenChat={(chatId) => {
-            setOpenChatId(chatId);
-            setSection("chats");
-          }}
-          timezone={data.user.timezone}
-        />
-      ) : null}
-      {section === "overview" ? <OverviewSection data={data} /> : null}
-      {section === "profile" ? <ProfileSection user={data.user} /> : null}
-      {section === "members" ? (
-        <MembersSection currentUserId={data.user.id} granted={granted} />
-      ) : null}
-      {section === "roles" ? <RolesSection granted={granted} /> : null}
-      {section === "invites" ? <InvitesSection /> : null}
-      {section === "audit" ? <AuditSection /> : null}
-      {section === "sessions" ? <SessionsSection /> : null}
-
-      <footer className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-olive-700/70 pt-4 font-mono text-[10px] uppercase tracking-[0.2em] text-paper-dim">
-        <span>Гражданское Ретранслирующее Устройство · 2026</span>
-        <span className="text-phosphor-dim">v0.4.0 · stage 4</span>
-      </footer>
+      <Dialog
+        description="Остальные разделы пространства."
+        onClose={() => setMoreOpen(false)}
+        open={moreOpen}
+        title="Ещё"
+      >
+        <nav aria-label="Все разделы" className="flex flex-col gap-1">
+          {visibleTabs.map((tab) => (
+            <button
+              aria-current={section === tab.id ? "page" : undefined}
+              className={
+                section === tab.id
+                  ? "flex items-center justify-between border border-phosphor/60 bg-phosphor/10 px-3 py-2 text-left font-mono text-[11px] uppercase tracking-[0.16em] text-phosphor"
+                  : "flex items-center justify-between border border-olive-700/60 px-3 py-2 text-left font-mono text-[11px] uppercase tracking-[0.16em] text-paper-dim hover:border-phosphor/50 hover:text-phosphor"
+              }
+              key={tab.id}
+              onClick={() => navigate(tab.id)}
+              type="button"
+            >
+              {tab.label}
+              {tab.badge && tab.badge > 0 ? (
+                <span className="border border-rust/50 bg-rust/15 px-1 font-mono text-[9px] text-rust">
+                  {tab.badge > 99 ? "99+" : tab.badge}
+                </span>
+              ) : null}
+            </button>
+          ))}
+        </nav>
+      </Dialog>
     </main>
   );
 }
@@ -359,6 +568,7 @@ function OverviewSection({ data }: { data: Overview }) {
 
 function ProfileSection({ user }: { user: Overview["user"] }) {
   const utils = trpc.useUtils();
+  const preferences = usePreferences();
   const [displayName, setDisplayName] = useState(user.displayName ?? user.name);
   const [bio, setBio] = useState(user.bio ?? "");
   const [image, setImage] = useState(user.image ?? "");
@@ -435,6 +645,30 @@ function ProfileSection({ user }: { user: Overview["user"] }) {
 
       {saved ? <OkLine>Профиль сохранён.</OkLine> : null}
       {mutation.error ? <ErrorLine>{mutation.error.message}</ErrorLine> : null}
+
+      <div className="flex flex-col gap-3 border border-olive-700/60 bg-olive-950/40 px-3 py-3">
+        <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-paper-dim">
+          Оформление и доступность · только это устройство
+        </p>
+        <Switch
+          checked={preferences.sound}
+          description="Короткие синтезированные сигналы отправки, получения и упоминаний."
+          label="Звуки интерфейса"
+          onChange={(checked) => setPreferences({ sound: checked })}
+        />
+        <Switch
+          checked={preferences.motion === "reduced"}
+          description="Отключает переходы и анимации, включая эффект появления сообщений."
+          label="Меньше анимации"
+          onChange={(checked) => setPreferences({ motion: checked ? "reduced" : "full" })}
+        />
+        <Switch
+          checked={preferences.scanlines}
+          description="Декоративная CRT-развёртка поверх фона."
+          label="CRT-развёртка"
+          onChange={(checked) => setPreferences({ scanlines: checked })}
+        />
+      </div>
 
       <div>
         <button

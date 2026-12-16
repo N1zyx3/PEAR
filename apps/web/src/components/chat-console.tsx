@@ -12,6 +12,7 @@ import {
   type MessageAttachmentDto,
   type MessageContent,
   type MessageContentNode,
+  type MessageSendInput,
   type Permission,
   type PollDto,
   type RealtimeEventName,
@@ -20,8 +21,13 @@ import type { inferRouterOutputs } from "@trpc/server";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { MessageAttachments } from "@/components/media-attachments";
+import { MemberCard } from "@/components/member-card";
+import { useOutbox } from "@/components/outbox-provider";
 import { useRealtime } from "@/components/realtime-provider";
 import { LinkPreviewCard, PollCard, SlideDeckCard } from "@/components/rich-messages";
+import { cacheMessages, readCachedMessages } from "@/lib/offline-store";
+import { isNetworkError, isQueueableMessage } from "@/lib/network";
+import { playSound } from "@/lib/sound";
 import { trpc } from "@/lib/trpc";
 import type { AppRouter } from "@/server/trpc/routers";
 
@@ -223,10 +229,12 @@ export function ChatConsole({
   currentUser,
   granted,
   initialChatId = null,
+  focusMessageId = null,
 }: {
   currentUser: CurrentUser;
   granted: Set<Permission>;
   initialChatId?: string | null;
+  focusMessageId?: string | null;
 }) {
   const utils = trpc.useUtils();
   const chats = trpc.chats.list.useQuery({ limit: 100 });
@@ -234,6 +242,13 @@ export function ChatConsole({
   const [selectedChatId, setSelectedChatId] = useState<string | null>(initialChatId);
   const [search, setSearch] = useState("");
   const [showNewChat, setShowNewChat] = useState(false);
+  // Phones show one pane at a time: the list first, then the conversation.
+  const [mobileConversation, setMobileConversation] = useState(Boolean(initialChatId));
+
+  function selectChat(chatId: string) {
+    setSelectedChatId(chatId);
+    setMobileConversation(true);
+  }
 
   const searchQuery = trpc.messages.search.useQuery(
     { query: search.trim(), limit: 25 },
@@ -274,8 +289,14 @@ export function ChatConsole({
 
   return (
     <section className="crt-panel flex min-h-[70vh] flex-col overflow-hidden">
-      <div className="grid min-h-[70vh] grid-rows-[auto_1fr] lg:grid-cols-[300px_1fr] lg:grid-rows-1">
-        <aside className="flex min-h-0 flex-col border-b border-olive-700/70 lg:border-r lg:border-b-0">
+      <div className="grid min-h-[70vh] grid-rows-1 lg:grid-cols-[300px_1fr]">
+        <aside
+          className={
+            mobileConversation
+              ? "hidden min-h-0 flex-col border-olive-700/70 lg:flex lg:border-r"
+              : "flex min-h-0 flex-col border-olive-700/70 lg:flex lg:border-r"
+          }
+        >
           <div className="flex items-center justify-between gap-2 border-b border-olive-700/70 px-3 py-3">
             <div className="flex items-center gap-2">
               <span
@@ -305,7 +326,7 @@ export function ChatConsole({
               currentUserId={currentUser.id}
               onCreated={(chatId) => {
                 setShowNewChat(false);
-                setSelectedChatId(chatId);
+                selectChat(chatId);
                 void utils.chats.list.invalidate();
               }}
             />
@@ -325,7 +346,7 @@ export function ChatConsole({
                 <SearchResults
                   loading={searchQuery.isLoading}
                   onSelect={(chatId) => {
-                    setSelectedChatId(chatId);
+                    selectChat(chatId);
                     setSearch("");
                   }}
                   results={searchQuery.data?.items ?? []}
@@ -338,7 +359,7 @@ export function ChatConsole({
                       chat={chat}
                       currentUserId={currentUser.id}
                       key={chat.id}
-                      onSelect={() => setSelectedChatId(chat.id)}
+                      onSelect={() => selectChat(chat.id)}
                       onlineUserIds={onlineUserIds}
                     />
                   ))}
@@ -353,12 +374,19 @@ export function ChatConsole({
           )}
         </aside>
 
-        <div className="flex min-h-0 flex-col">
+        <div
+          className={
+            mobileConversation ? "flex min-h-0 flex-col" : "hidden min-h-0 flex-col lg:flex"
+          }
+        >
           {selectedChat ? (
             <ChatPanel
               chat={selectedChat}
               currentUser={currentUser}
+              focusMessageId={focusMessageId}
               key={selectedChat.id}
+              onBack={() => setMobileConversation(false)}
+              onOpenChat={selectChat}
               onlineUserIds={onlineUserIds}
             />
           ) : (
@@ -657,13 +685,20 @@ function ChatPanel({
   chat,
   currentUser,
   onlineUserIds,
+  focusMessageId = null,
+  onBack,
+  onOpenChat,
 }: {
   chat: ChatSummary;
   currentUser: CurrentUser;
   onlineUserIds: ReadonlySet<string>;
+  focusMessageId?: string | null;
+  onBack: () => void;
+  onOpenChat: (chatId: string) => void;
 }) {
   const utils = trpc.useUtils();
   const { socket } = useRealtime();
+  const outbox = useOutbox();
   const detail = trpc.chats.get.useQuery({ chatId: chat.id });
   const messages = trpc.messages.list.useInfiniteQuery(
     { chatId: chat.id, limit: PAGE_SIZE },
@@ -688,6 +723,9 @@ function ChatPanel({
     multi: false,
   });
   const [cursor, setCursor] = useState<{ start: number; length: number } | null>(null);
+  const [cachedMessages, setCachedMessages] = useState<Message[]>([]);
+  const [offlineCopy, setOfflineCopy] = useState(false);
+  const [cardMemberId, setCardMemberId] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const typingTimeout = useRef<number | null>(null);
@@ -696,9 +734,15 @@ function ChatPanel({
   const memberTimeouts = useRef<Map<string, number>>(new Map());
 
   const pages = useMemo(() => messages.data?.pages ?? [], [messages.data]);
-  const ordered = useMemo(() => [...pages].reverse().flatMap((page) => page.items), [pages]);
+  const ordered = useMemo(
+    () => (messages.data ? [...pages].reverse().flatMap((page) => page.items) : cachedMessages),
+    [cachedMessages, messages.data, pages],
+  );
   const members = useMemo(() => detail.data?.chat.members ?? [], [detail.data]);
   const roles = detail.data?.roles ?? [];
+  const cardMember = cardMemberId
+    ? (members.find((member) => member.userId === cardMemberId) ?? null)
+    : null;
   const canSend = detail.data?.permissions.canSend ?? false;
   const canAttach = detail.data?.permissions.canAttach ?? false;
   const canPin = detail.data?.permissions.canPin ?? false;
@@ -764,6 +808,50 @@ function ChatPanel({
   }, [ordered.length]);
 
   useEffect(() => {
+    if (ordered.length === 0) {
+      return;
+    }
+    void cacheMessages(ordered.slice(-50));
+  }, [ordered]);
+
+  useEffect(() => {
+    if (messages.data || cachedMessages.length > 0) {
+      return;
+    }
+    if (typeof navigator !== "undefined" && navigator.onLine) {
+      return;
+    }
+
+    let cancelled = false;
+    void readCachedMessages<Message>(chat.id).then((rows) => {
+      if (!cancelled && rows.length > 0) {
+        setCachedMessages(rows);
+        setOfflineCopy(true);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [cachedMessages.length, chat.id, messages.data]);
+
+  useEffect(() => {
+    if (!focusMessageId) {
+      return;
+    }
+
+    const timeout = window.setTimeout(() => {
+      const element = document.getElementById(`message-${focusMessageId}`);
+      if (element) {
+        element.scrollIntoView({ block: "center", behavior: "smooth" });
+        element.classList.add("highlight-target");
+      }
+    }, 120);
+
+    return () => window.clearTimeout(timeout);
+  }, [focusMessageId, ordered.length]);
+
+  useEffect(() => {
     if (!socket) {
       return;
     }
@@ -796,6 +884,18 @@ function ChatPanel({
       }
       upsert(dto);
       lastMarked.current = null;
+
+      if (dto.authorId !== currentUser.id) {
+        const mentionsMe =
+          dto.content.some(
+            (node) =>
+              node.type === "mention" &&
+              ((node.kind === "user" && node.userId === currentUser.id) ||
+                node.kind === "here" ||
+                node.kind === "everyone"),
+          ) || dto.replyTo?.authorId === currentUser.id;
+        playSound(mentionsMe ? "mention" : "receive");
+      }
     };
 
     const onUpdated = (dto: Message) => {
@@ -1217,10 +1317,23 @@ function ChatPanel({
       setComposerMode("message");
       setPollDraft({ question: "", options: ["", ""], multi: false });
       lastMarked.current = null;
+      playSound("send");
       void utils.chats.list.invalidate();
     },
     onError: (mutationError, input) => {
+      if (isNetworkError(mutationError) && isQueueableMessage(input)) {
+        const queueable: MessageSendInput = {
+          ...input,
+          content: input.content ?? [],
+          attachmentIds: input.attachmentIds ?? [],
+          poll: input.poll ? { ...input.poll, multi: input.poll.multi ?? false } : input.poll,
+        };
+        void outbox.enqueue(queueable);
+        setNotice("Нет сети: сообщение в очереди и уйдёт само, когда связь вернётся.");
+        return;
+      }
       setError(mutationError.message);
+      playSound("error");
       utils.messages.list.setInfiniteData({ chatId: chat.id, limit: PAGE_SIZE }, (old) => {
         if (!old) {
           return old;
@@ -1538,7 +1651,7 @@ function ChatPanel({
     });
   }
 
-  if (messages.isLoading) {
+  if (messages.isLoading && cachedMessages.length === 0) {
     return (
       <div className="flex flex-1 items-center justify-center px-6 py-10">
         <p className="font-mono text-xs uppercase tracking-[0.3em] text-phosphor-dim">
@@ -1551,30 +1664,45 @@ function ChatPanel({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-olive-700/70 px-4 py-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <span className="font-mono text-xs text-phosphor-dim">
-              {chat.type === "DM" ? "@" : chat.type === "CHANNEL" ? "#" : "≋"}
-            </span>
-            <h2 className="truncate font-display text-base tracking-wide text-paper">
-              {chat.displayName}
-            </h2>
-            {chat.archivedAt ? (
-              <span className="font-mono text-[9px] uppercase tracking-[0.16em] text-rust">
-                архив
+        <div className="flex min-w-0 items-center gap-2">
+          <button
+            aria-label="Назад к списку чатов"
+            className={`${ghostButtonClass} px-2 lg:hidden`}
+            onClick={onBack}
+            type="button"
+          >
+            ←
+          </button>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="font-mono text-xs text-phosphor-dim">
+                {chat.type === "DM" ? "@" : chat.type === "CHANNEL" ? "#" : "≋"}
               </span>
-            ) : null}
+              <h2 className="truncate font-display text-base tracking-wide text-paper">
+                {chat.displayName}
+              </h2>
+              {chat.archivedAt ? (
+                <span className="font-mono text-[9px] uppercase tracking-[0.16em] text-rust">
+                  архив
+                </span>
+              ) : null}
+            </div>
+            <p className="truncate font-mono text-[10px] text-paper-dim">
+              {chat.topic ||
+                (chat.type === "DM" ? "личная переписка" : `${chat.memberCount} участников`)}
+              {chat.slowmode > 0 ? ` · slowmode ${chat.slowmode} с` : ""}
+            </p>
           </div>
-          <p className="truncate font-mono text-[10px] text-paper-dim">
-            {chat.topic ||
-              (chat.type === "DM" ? "личная переписка" : `${chat.memberCount} участников`)}
-            {chat.slowmode > 0 ? ` · slowmode ${chat.slowmode} с` : ""}
-          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {typingEntries(typingNames).length > 0 ? (
             <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-patina">
               {typingEntries(typingNames).join(", ")} печатает…
+            </span>
+          ) : null}
+          {outbox.pendingCount > 0 ? (
+            <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-phosphor-dim">
+              очередь · {outbox.pendingCount}
             </span>
           ) : null}
           {chat.isMember ? (
@@ -1667,6 +1795,14 @@ function ChatPanel({
           {notice}
         </p>
       ) : null}
+      {offlineCopy ? (
+        <p
+          className="border-b border-phosphor/40 bg-phosphor/5 px-4 py-2 font-mono text-[10px] uppercase tracking-[0.14em] text-phosphor-dim"
+          role="status"
+        >
+          Офлайн-копия · последние сообщения из кэша устройства
+        </p>
+      ) : null}
 
       <div className="flex min-h-0 flex-1">
         <div className="flex min-h-0 flex-1 flex-col">
@@ -1689,7 +1825,11 @@ function ChatPanel({
               const showDay = !previous || !sameDay(previous.createdAt, message.createdAt);
 
               return (
-                <div key={message.id}>
+                <div
+                  className={focusMessageId === message.id ? "highlight-target" : undefined}
+                  id={`message-${message.id}`}
+                  key={message.id}
+                >
                   {showDay ? (
                     <div className="my-3 flex items-center gap-2">
                       <span className="h-px flex-1 bg-olive-700/60" />
@@ -1717,6 +1857,7 @@ function ChatPanel({
                       setText(messagePreview(message.content, 8_000));
                       textareaRef.current?.focus();
                     }}
+                    onOpenMember={() => setCardMemberId(message.authorId)}
                     onPin={() => pin.mutate({ messageId: message.id, pinned: !message.pinnedAt })}
                     onReact={(emoji) => react.mutate({ messageId: message.id, emoji })}
                     onRemind={() => createReminder(message)}
@@ -2094,6 +2235,17 @@ function ChatPanel({
           />
         ) : null}
       </div>
+
+      <MemberCard
+        currentUserId={currentUser.id}
+        member={cardMember}
+        onClose={() => setCardMemberId(null)}
+        onOpenChat={(chatId) => {
+          setCardMemberId(null);
+          onOpenChat(chatId);
+        }}
+        online={cardMember ? onlineUserIds.has(cardMember.userId) : false}
+      />
     </div>
   );
 }
@@ -2135,6 +2287,7 @@ function MessageRow({
   onEdit,
   onDelete,
   onPin,
+  onOpenMember,
   onReact,
   onRemind,
   onCancelScheduled,
@@ -2153,6 +2306,7 @@ function MessageRow({
   onEdit: () => void;
   onDelete: () => void;
   onPin: () => void;
+  onOpenMember: () => void;
   onReact: (emoji: string) => void;
   onRemind: () => void;
   onCancelScheduled: () => void;
@@ -2169,15 +2323,23 @@ function MessageRow({
     <article
       className={
         own
-          ? "group ml-auto mb-3 max-w-[92%] border border-phosphor/25 bg-phosphor/5 px-3 py-2 sm:max-w-[78%]"
-          : "group mr-auto mb-3 max-w-[92%] border border-olive-700/60 bg-olive-900/50 px-3 py-2 sm:max-w-[78%]"
+          ? "message-enter group ml-auto mb-3 max-w-[92%] border border-phosphor/25 bg-phosphor/5 px-3 py-2 sm:max-w-[78%]"
+          : "message-enter group mr-auto mb-3 max-w-[92%] border border-olive-700/60 bg-olive-900/50 px-3 py-2 sm:max-w-[78%]"
       }
     >
       <div className="flex items-center justify-between gap-2">
         <p className="flex min-w-0 items-center gap-2 font-mono text-[10px] uppercase tracking-[0.14em] text-paper-dim">
-          <span className={own ? "text-phosphor" : "text-paper"}>
+          <button
+            className={
+              own
+                ? "text-phosphor underline-offset-2 hover:underline focus-ring"
+                : "text-paper underline-offset-2 hover:text-phosphor hover:underline focus-ring"
+            }
+            onClick={onOpenMember}
+            type="button"
+          >
             {displayName(message.author)}
-          </span>
+          </button>
           <span>{formatTime(message.createdAt)}</span>
           {message.editedAt ? <span className="text-paper-dim/60">изм.</span> : null}
           {message.pinnedAt ? <span className="text-phosphor-dim">закреплено</span> : null}

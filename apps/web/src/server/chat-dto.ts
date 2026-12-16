@@ -10,6 +10,8 @@ export const chatMemberUserSelect = {
   displayName: true,
   name: true,
   image: true,
+  bio: true,
+  timezone: true,
   lastSeenAt: true,
 } as const;
 
@@ -42,6 +44,8 @@ export interface ChatMemberDto {
     displayName: string | null;
     name: string;
     image: string | null;
+    bio: string | null;
+    timezone: string;
     lastSeenAt: string | null;
   };
 }
