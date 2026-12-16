@@ -54,6 +54,18 @@ function urlBase64ToUint8Array(value: string): Uint8Array {
   return bytes;
 }
 
+/**
+ * Push needs a registered worker. SerwistProvider normally registers it on
+ * load, but a user can reach this button before the registration settles.
+ */
+async function ensureServiceWorker(): Promise<ServiceWorkerRegistration> {
+  const existing = await navigator.serviceWorker.getRegistration();
+  if (existing) {
+    return existing;
+  }
+  return navigator.serviceWorker.register("/serwist/sw.js", { scope: "/" });
+}
+
 export function NotificationsPanel({
   timezone,
   onOpenChat,
@@ -323,7 +335,7 @@ function NotificationSettingsForm({
         throw new Error("Разрешение на уведомления не выдано");
       }
 
-      const registration = await navigator.serviceWorker.register("/sw.js");
+      const registration = await ensureServiceWorker();
       await navigator.serviceWorker.ready;
 
       const existing = await registration.pushManager.getSubscription();

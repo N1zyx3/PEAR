@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { withSerwist } from "@serwist/turbopack";
 import { config as loadEnv } from "dotenv";
 import type { NextConfig } from "next";
 
@@ -35,6 +36,21 @@ const nextConfig: NextConfig = {
       },
     },
   },
+  async headers() {
+    return [
+      {
+        // The worker is served by a route handler; browsers must not cache it.
+        source: "/serwist/:path*",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=0, must-revalidate",
+          },
+          { key: "Service-Worker-Allowed", value: "/" },
+        ],
+      },
+    ];
+  },
 };
 
-export default nextConfig;
+export default withSerwist(nextConfig);
