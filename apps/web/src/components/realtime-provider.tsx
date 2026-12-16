@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import {
   createContext,
   useCallback,
@@ -34,6 +35,7 @@ export function useRealtime(): RealtimeContextValue {
 }
 
 export function RealtimeProvider({ children }: { children: ReactNode }) {
+  const router = useRouter();
   const [socket, setSocket] = useState<Socket | null>(null);
   const [connected, setConnected] = useState(false);
   const [onlineUserIds, setOnlineUserIds] = useState<ReadonlySet<string>>(new Set());
@@ -102,6 +104,11 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       }
     });
 
+    client.on("member:banned", () => {
+      router.replace("/login");
+      router.refresh();
+    });
+
     setSocket(client);
 
     void authenticate().then((ok) => {
@@ -117,7 +124,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       setSocket(null);
       setConnected(false);
     };
-  }, []);
+  }, [router]);
 
   const subscribeChat = useCallback(
     (chatId: string) => {

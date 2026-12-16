@@ -5,6 +5,8 @@ import type { inferRouterOutputs } from "@trpc/server";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 
+import { AdminPanel } from "@/components/admin-panel";
+import { ChannelsPanel } from "@/components/channels-panel";
 import { ChatConsole } from "@/components/chat-console";
 import { CommandPalette } from "@/components/command-palette";
 import { NotificationsPanel } from "@/components/notifications-panel";
@@ -37,7 +39,9 @@ type SectionId =
   | "roles"
   | "invites"
   | "audit"
-  | "sessions";
+  | "sessions"
+  | "admin"
+  | "channels";
 
 const fieldClass =
   "w-full border border-olive-700 bg-olive-950/70 px-3 py-2 font-mono text-sm text-paper outline-none transition-colors placeholder:text-paper-dim/50 focus:border-phosphor/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-phosphor";
@@ -168,6 +172,8 @@ function Console() {
           "invites",
           "audit",
           "sessions",
+          "admin",
+          "channels",
         ].includes(linkedSection)
       ) {
         setSection(linkedSection as SectionId);
@@ -282,6 +288,8 @@ function Console() {
     { id: "invites", label: "Инвайты", visible: granted.has("create_invites") },
     { id: "audit", label: "Аудит", visible: granted.has("view_audit_log") },
     { id: "sessions", label: "Сессии", visible: true },
+    { id: "channels", label: "Каналы", visible: granted.has("manage_channels") },
+    { id: "admin", label: "Админка", visible: granted.has("manage_workspace") },
   ];
   const visibleTabs = tabs.filter((tab) => tab.visible);
   const activeTab = tabs.find((tab) => tab.id === section);
@@ -418,12 +426,14 @@ function Console() {
           {section === "invites" ? <InvitesSection /> : null}
           {section === "audit" ? <AuditSection /> : null}
           {section === "sessions" ? <SessionsSection /> : null}
+          {section === "channels" ? <ChannelsPanel /> : null}
+          {section === "admin" ? <AdminPanel /> : null}
         </div>
       </div>
 
       <footer className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-olive-700/70 pt-4 font-mono text-[10px] uppercase tracking-[0.2em] text-paper-dim">
         <span>Гражданское Ретранслирующее Устройство · 2026</span>
-        <span className="text-phosphor-dim">v0.6.0 · этап 6 · дизайн и PWA</span>
+        <span className="text-phosphor-dim">v0.7.0 · этап 7 · админка и продакшн</span>
       </footer>
 
       <nav
@@ -711,10 +721,11 @@ function MembersSection({
   });
   const canManageRoles = granted.has("manage_roles");
   const canKick = granted.has("kick_members");
+  const canBan = granted.has("ban_members");
 
   return (
     <Panel
-      description="Иерархия ролей: нельзя менять участника с равной или высшей ролью. Владелец неприкосновенен."
+      description="Иерархия ролей: нельзя менять участника с равной или высшей ролью. Владелец неприкосновенен. Бан отзывает все сессии и отключает realtime."
       title="Участники"
     >
       {members.error ? <ErrorLine>{members.error.message}</ErrorLine> : null}
@@ -723,6 +734,7 @@ function MembersSection({
       <div className="flex flex-col gap-2">
         {members.data?.map((member) => (
           <MemberRow
+            canBan={canBan}
             canKick={canKick}
             canManageRoles={canManageRoles}
             currentUserId={currentUserId}
@@ -745,6 +757,7 @@ function MemberRow({
   roles,
   canManageRoles,
   canKick,
+  canBan,
   currentUserId,
   onRemove,
 }: {
@@ -752,6 +765,7 @@ function MemberRow({
   roles: Role[];
   canManageRoles: boolean;
   canKick: boolean;
+  canBan: boolean;
   currentUserId: string;
   onRemove: () => void;
 }) {
@@ -764,10 +778,29 @@ function MemberRow({
       await utils.members.list.invalidate();
     },
   });
+  const ban = trpc.members.ban.useMutation({
+    onSuccess: async () => {
+      await utils.members.list.invalidate();
+      await utils.workspace.overview.invalidate();
+    },
+  });
+  const unban = trpc.members.unban.useMutation({
+    onSuccess: async () => {
+      await utils.members.list.invalidate();
+      await utils.workspace.overview.invalidate();
+    },
+  });
   const assignable = roles.filter((role) => !role.isProtected);
+  const banned = Boolean(member.user.bannedAt);
 
   return (
-    <article className="border border-olive-700/70 bg-olive-950/40 px-3 py-3">
+    <article
+      className={
+        banned
+          ? "border border-rust/50 bg-rust/5 px-3 py-3"
+          : "border border-olive-700/70 bg-olive-950/40 px-3 py-3"
+      }
+    >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
           <span className="grid size-8 shrink-0 place-items-center border border-olive-700 bg-olive-900 font-mono text-xs text-phosphor">
@@ -781,11 +814,22 @@ function MemberRow({
                   владелец
                 </span>
               ) : null}
+              {banned ? (
+                <span className="ml-2 font-mono text-[9px] uppercase tracking-[0.16em] text-rust">
+                  забанен
+                </span>
+              ) : null}
             </p>
             <p className="truncate font-mono text-[10px] text-paper-dim">
               @{member.user.username ?? "—"}
               {member.user.timezone ? ` · ${member.user.timezone}` : ""}
+              {member.user.lastSeenAt ? ` · был ${formatDateTime(member.user.lastSeenAt)}` : ""}
             </p>
+            {banned && member.user.banReason ? (
+              <p className="mt-1 font-mono text-[10px] text-rust">
+                причина: {member.user.banReason}
+              </p>
+            ) : null}
           </div>
         </div>
 
@@ -809,7 +853,7 @@ function MemberRow({
               {editing ? "Свернуть" : "Роли"}
             </button>
           ) : null}
-          {canKick && !member.isOwner && member.userId !== currentUserId ? (
+          {canKick && !member.isOwner && !banned && member.userId !== currentUserId ? (
             <button
               className={dangerButtonClass}
               onClick={() => {
@@ -822,8 +866,41 @@ function MemberRow({
               Исключить
             </button>
           ) : null}
+          {canBan && !member.isOwner && member.userId !== currentUserId ? (
+            banned ? (
+              <button
+                className={ghostButtonClass}
+                disabled={unban.isPending}
+                onClick={() => unban.mutate({ membershipId: member.id })}
+                type="button"
+              >
+                {unban.isPending ? "Разбаниваем…" : "Разбанить"}
+              </button>
+            ) : (
+              <button
+                className={dangerButtonClass}
+                disabled={ban.isPending}
+                onClick={() => {
+                  const reason = window.prompt(
+                    `Забанить @${member.user.username ?? member.userId}? Причина (необязательно):`,
+                    "",
+                  );
+                  if (reason === null) {
+                    return;
+                  }
+                  ban.mutate({ membershipId: member.id, reason: reason.trim() || null });
+                }}
+                type="button"
+              >
+                {ban.isPending ? "Баним…" : "Забанить"}
+              </button>
+            )
+          ) : null}
         </div>
       </div>
+
+      {ban.error ? <ErrorLine>{ban.error.message}</ErrorLine> : null}
+      {unban.error ? <ErrorLine>{unban.error.message}</ErrorLine> : null}
 
       {editing ? (
         <div className="mt-3 flex flex-col gap-3 border-t border-olive-700/70 pt-3">
