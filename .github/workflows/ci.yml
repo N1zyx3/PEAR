@@ -130,3 +130,21 @@ jobs:
           cat health.json
           node -e "const r = require('./health.json'); if (r.status !== 'ok') { console.error(r); process.exit(1); }"
           kill "$standalone_pid" || true
+
+      - name: Prepare web artifact
+        run: |
+          rm -rf artifact
+          mkdir -p artifact
+          cp -R apps/web/.next/standalone/. artifact/
+          mkdir -p artifact/apps/web/.next
+          cp -R apps/web/.next/static artifact/apps/web/.next/static
+          cp -R apps/web/public artifact/apps/web/public
+
+      - name: Upload web artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: pear-web-standalone
+          path: artifact
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
