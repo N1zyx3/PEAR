@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { AdminPanel } from "@/components/admin-panel";
+import { AppsPanel } from "@/components/apps-panel";
 import { ChannelsPanel } from "@/components/channels-panel";
 import { ChatConsole } from "@/components/chat-console";
 import { CommandPalette } from "@/components/command-palette";
@@ -41,7 +42,8 @@ type SectionId =
   | "audit"
   | "sessions"
   | "admin"
-  | "channels";
+  | "channels"
+  | "apps";
 
 const fieldClass =
   "w-full border border-olive-700 bg-olive-950/70 px-3 py-2 font-mono text-sm text-paper outline-none transition-colors placeholder:text-paper-dim/50 focus:border-phosphor/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-phosphor";
@@ -174,6 +176,7 @@ function Console() {
           "sessions",
           "admin",
           "channels",
+          "apps",
         ].includes(linkedSection)
       ) {
         setSection(linkedSection as SectionId);
@@ -288,6 +291,7 @@ function Console() {
     { id: "invites", label: "Инвайты", visible: granted.has("create_invites") },
     { id: "audit", label: "Аудит", visible: granted.has("view_audit_log") },
     { id: "sessions", label: "Сессии", visible: true },
+    { id: "apps", label: "Приложения", visible: true },
     { id: "channels", label: "Каналы", visible: granted.has("manage_channels") },
     { id: "admin", label: "Админка", visible: granted.has("manage_workspace") },
   ];
@@ -426,6 +430,7 @@ function Console() {
           {section === "invites" ? <InvitesSection /> : null}
           {section === "audit" ? <AuditSection /> : null}
           {section === "sessions" ? <SessionsSection /> : null}
+          {section === "apps" ? <AppsPanel /> : null}
           {section === "channels" ? <ChannelsPanel /> : null}
           {section === "admin" ? <AdminPanel /> : null}
         </div>
@@ -433,7 +438,7 @@ function Console() {
 
       <footer className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-olive-700/70 pt-4 font-mono text-[10px] uppercase tracking-[0.2em] text-paper-dim">
         <span>Гражданское Ретранслирующее Устройство · 2026</span>
-        <span className="text-phosphor-dim">v0.7.0 · этап 7 · админка и продакшн</span>
+        <span className="text-phosphor-dim">v0.8.0 · этап 8 · мини-приложения</span>
       </footer>
 
       <nav
