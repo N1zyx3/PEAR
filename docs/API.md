@@ -22,6 +22,21 @@
 | `admin.removeChannelOverride` | `manage_channels`  | Удалить override роли в канале                                                                   |
 | `admin.setChannelArchived`    | `manage_channels`  | Архивировать/восстановить канал или группу                                                       |
 
+### `apps`
+
+Мини-приложения работают в sandbox-iframe; см. [ADR 0013](./adr/0013-mini-apps-sandbox.md).
+
+| Процедура         | Право          | Назначение                                                                                     |
+| ----------------- | -------------- | ---------------------------------------------------------------------------------------------- |
+| `apps.list`       | сессия         | Установленные приложения и остаток встроенного каталога; `canManage` — подсказка для UI        |
+| `apps.install`    | `manage_apps`  | Установить приложение (`slug`, `scopes`): scopes проверяются по манифесту, пишется аудит       |
+| `apps.uninstall`  | `manage_apps`  | Удалить приложение вместе с его хранилищем                                                     |
+| `apps.setEnabled` | `manage_apps`  | Включить/выключить приложение для workspace                                                    |
+| `apps.launch`     | сессия         | HTML-документ для `iframe.srcdoc` и выданные scopes; недоступен, если приложение отключено     |
+| `apps.invoke`     | сессия + scope | Один вызов SDK (`workspace.get`, `members.list`, `chats.list`, `messages.recent`, `storage.*`) |
+
+`apps.invoke` исполняется от имени пользователя: личные диалоги, приватные каналы без членства, отложенные и удалённые сообщения недоступны. Хранилище приложения — 100 ключей, 16 КБ на значение, 64 КБ суммарно. Мутации установки пишут `mini_app.installed`, `mini_app.updated`, `mini_app.uninstalled` в аудит.
+
 ### `members`
 
 | Процедура          | Право          | Назначение                                                             |
@@ -86,6 +101,7 @@
 | `messages.search`        | `userId`           | 60 / 60 с     |
 | `media.createUpload`     | `userId`           | 60 / 60 с     |
 | `chats.openDm`           | `userId`           | 30 / 60 с     |
+| `apps.invoke`            | `userId`           | 120 / 60 с    |
 | Better Auth (вход и др.) | встроенный limiter | по настройкам |
 
 Slowmode канала проверяется отдельно в `messages.send`. Rate limit хранится в Redis (`pear:rl:*`); при недоступности Redis запросы пропускаются (fail-open).

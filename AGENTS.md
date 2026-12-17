@@ -17,6 +17,7 @@
 - `apps/web/src/server/trpc` — контекст, protected/permission procedures и роутеры `admin`, `workspace`, `members` (роли, ban/unban), `roles`, `invites`, `profile`, `audit`, `chats`, `messages`, `media`, `polls`, `notifications`, `reminders`, `realtime`.
 - `apps/web/src/server/rate-limit.ts` — Redis fixed-window rate limit (fail-open); `server/chat-access.ts` — доступ и `channelPermissions` с учётом `ChannelOverride`; `server/audit.ts` — `AuditAction` и запись аудита.
 - `apps/web/src/server/trpc/routers/chats.ts`, `messages.ts` — чаты, курсорная пагинация, FTS-поиск, реакции и прочитанность; DTO в `server/chat-dto.ts` и `server/message-dto.ts`.
+- `apps/web/src/mini-apps` — sandbox-документы и SDK встроенных мини-приложений; `server/trpc/routers/apps.ts` — реестр, установка, scopes и `apps.invoke`; UI — `components/apps-panel.tsx`.
 - `apps/web/src/server/media-storage.ts` — S3/MinIO presigned upload/download, потоки и удаление; `media-processing.ts` — magic bytes, sharp, ffmpeg, waveform, blurhash; `media-dto.ts`, `media-cleanup.ts`, `routers/media.ts`.
 - `apps/web/src/app/api/media/[attachmentId]/route.ts` — защищённая выдача медиа с Range и вариантами `thumb`/`waveform`; `/api/media/cleanup` — cron-очистка по Bearer-секрету.
 - `apps/web/src/server/events.ts` — публикация конвертов в Redis-канал `pear:events`.

@@ -2,7 +2,7 @@
 
 Приватный self-hosted мессенджер для друзей и небольшой команды в эстетике советского ретрофутуризма: текст, фото, видео, аудио, слайды, роли с `@`-рассылкой и умный ввод дат.
 
-> **Статус: этап 7 «Админка и продакшн».** Управление участниками, ролями, инвайтами, каналами и правами ролей в каналах, баны с отзывом сессий и отключением realtime, сводная статистика, Redis rate limit, CSP/security-заголовки, production Compose с Caddy/TLS, резервное копирование и восстановление, health-мониторинг, нагрузочный скрипт и security review. Этапы 0–6 — готовы: фундамент, auth/инвайты/RBAC, чаты и realtime, медиа, уведомления/push/даты, опросы/слайды/link previews, дизайн-система и PWA.
+> **Статус: этап 8 «Мини-приложения».** Реестр приложений, установка на уровне workspace с выданными scopes, изолированный sandbox-iframe без cookie и сети, SDK на `postMessage`, capability-вызовы от имени пользователя, ограниченное хранилище и три демо-приложения («Блокнот бригады», «Дежурный по связи», «Пульс каналов»). Этапы 0–7 — готовы: фундамент, auth/инвайты/RBAC, чаты и realtime, медиа, уведомления/push/даты, опросы/слайды/link previews, дизайн-система и PWA, админка и продакшн.
 
 Полный план: [`IMPLEMENTATION_PLAN.md`](./IMPLEMENTATION_PLAN.md).
 
@@ -30,8 +30,9 @@ pear/
 │  ├─ web/                 # Next.js: UI, /api/auth, /api/register, /api/trpc
 │  │  └─ src/
 │  │     ├─ app/           # setup, login, join/[code], workspace console, /~offline, manifest, /serwist/sw.js
-│  │     ├─ components/    # вход/регистрация, консоль, чаты, медиа, уведомления, ui-примитивы, palette, PWA
+│  │     ├─ components/    # вход/регистрация, консоль, чаты, медиа, приложения, ui-примитивы, palette, PWA
 │  │     ├─ lib/           # authClient, tRPC, настройки, звук, offline-store (IndexedDB)
+│  │     ├─ mini-apps/     # sandbox-документы, SDK и встроенные демо-приложения
 │  │     └─ server/        # auth, tRPC-роутеры, DTO, Redis-события, аудит, push, maintenance
 │  ├─ realtime/            # Socket.IO: auth, комнаты, presence, typing
 │  └─ worker/              # тик maintenance: отложенные сообщения, напоминания, push
@@ -231,10 +232,10 @@ Dev и CI используют образ `bitnamilegacy/minio:2025.7.23-debian-
 - [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) — компоненты, потоки запросов, данные и развёртывание.
 - [`docs/API.md`](./docs/API.md) — tRPC-процедуры, REST-маршруты, realtime-события и rate limits.
 - [`docs/RUNBOOK.md`](./docs/RUNBOOK.md) — продакшн-деплой, обновления, мониторинг, бэкапы/восстановление, инциденты и нагрузка.
-- [`docs/SECURITY.md`](./docs/SECURITY.md) — матрица контролей, усиления этапа 7 и остаточные риски.
-- [`docs/adr`](./docs/adr) — принятые архитектурные решения (включая [ADR 0012](./docs/adr/0012-admin-and-production.md) об админке и продакшне).
+- [`docs/SECURITY.md`](./docs/SECURITY.md) — матрица контролей, усиления этапов 7–8 и остаточные риски.
+- [`docs/adr`](./docs/adr) — принятые архитектурные решения (включая [ADR 0013](./docs/adr/0013-mini-apps-sandbox.md) о sandbox-приложениях).
 - [`AGENTS.md`](./AGENTS.md) — краткая карта проекта для ИИ-агентов.
 
 ## Дорожная карта
 
-Этапы 0–7 завершены: MVP-1 готов. Следующий (опциональный) этап — мини-приложения в sandbox-iframe; см. [`IMPLEMENTATION_PLAN.md`](./IMPLEMENTATION_PLAN.md).
+Этапы 0–8 завершены: MVP-1 и опциональный этап мини-приложений готовы. Сторонние приложения (загрузка манифестов и архивов) остаются за рамками: реестр и протокол это допускают, см. [`IMPLEMENTATION_PLAN.md`](./IMPLEMENTATION_PLAN.md).

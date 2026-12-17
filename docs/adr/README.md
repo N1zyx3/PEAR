@@ -16,3 +16,4 @@
 | [0010](./0010-slides-polls-link-previews.md)    | Опросы, слайды, закреплённое и link previews |
 | [0011](./0011-design-system-and-pwa.md)         | Дизайн-система, адаптив и PWA                |
 | [0012](./0012-admin-and-production.md)          | Админка, баны, каналы и продакшн             |
+| [0013](./0013-mini-apps-sandbox.md)             | Мини-приложения в sandbox-iframe и scopes    |
