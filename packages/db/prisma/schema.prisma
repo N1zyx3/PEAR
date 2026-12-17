@@ -56,6 +56,7 @@ model User {
   auditLogs          AuditLog[]         @relation("AuditActor")
   createdInvites     Invite[]           @relation("InviteCreator")
   ownedWorkspaces    Workspace[]        @relation("WorkspaceOwner")
+  installedMiniApps  MiniAppInstall[]   @relation("MiniAppInstaller")
 
   @@map("user")
 }
@@ -122,6 +123,7 @@ model Workspace {
   memberships Membership[]
   roles       Role[]
   chats       Chat[]
+  miniApps    MiniAppInstall[]
 
   @@map("workspaces")
 }
@@ -532,6 +534,46 @@ model LinkPreview {
   @@index([expiresAt])
   @@index([status, fetchedAt])
   @@map("link_previews")
+}
+
+// ── Mini-apps ────────────────────────────────────────────────────────────────
+
+model MiniApp {
+  id          String   @id @default(uuid(7))
+  slug        String   @unique
+  name        String
+  description String
+  version     String   @default("1.0.0")
+  author      String?
+  icon        String?
+  scopes      String[] @default([])
+  isBuiltIn   Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  installs MiniAppInstall[]
+
+  @@map("mini_apps")
+}
+
+model MiniAppInstall {
+  id            String   @id @default(uuid(7))
+  appId         String
+  workspaceId   String
+  installedById String?
+  scopes        String[] @default([])
+  enabled       Boolean  @default(true)
+  storage       Json     @default("{}")
+  installedAt   DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  app         MiniApp   @relation(fields: [appId], references: [id], onDelete: Cascade)
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  installedBy User?     @relation("MiniAppInstaller", fields: [installedById], references: [id], onDelete: SetNull)
+
+  @@unique([workspaceId, appId])
+  @@index([workspaceId])
+  @@map("mini_app_installs")
 }
 
 // ── Audit ────────────────────────────────────────────────────────────────────
