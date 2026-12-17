@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -11,6 +12,7 @@ concurrency:
 
 env:
   APP_URL: http://localhost:3000
+  BETTER_AUTH_SECRET: ci-smoke-secret-at-least-32-characters-long
   DATABASE_URL: postgresql://pear:pear@localhost:5432/pear
   REDIS_URL: redis://localhost:6379
   S3_ENDPOINT: http://localhost:9000
@@ -109,12 +111,22 @@ jobs:
 
       - name: Smoke test health endpoint
         run: |
-          pnpm --filter @pear/web start:standalone &
+          pnpm --filter @pear/web start:standalone > standalone.log 2>&1 &
+          standalone_pid=$!
+          healthy=0
           for attempt in $(seq 1 30); do
             if curl -fsS http://localhost:3000/api/health > health.json; then
+              healthy=1
               break
             fi
             sleep 1
           done
+          if [ "$healthy" -ne 1 ]; then
+            echo "::error::Standalone server did not become healthy"
+            cat standalone.log || true
+            cat health.json || true
+            exit 1
+          fi
           cat health.json
           node -e "const r = require('./health.json'); if (r.status !== 'ok') { console.error(r); process.exit(1); }"
+          kill "$standalone_pid" || true
