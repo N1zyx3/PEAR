@@ -7,6 +7,7 @@ export * from "./identity";
 export * from "./link-previews";
 export * from "./media";
 export * from "./messages";
+export * from "./mini-apps";
 export * from "./notifications";
 export * from "./permissions";
 export * from "./polls";

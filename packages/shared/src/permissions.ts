@@ -9,6 +9,7 @@ export const PERMISSIONS = [
   "manage_workspace",
   "manage_roles",
   "manage_channels",
+  "manage_apps",
   "manage_messages",
   "send_messages",
   "attach_files",
