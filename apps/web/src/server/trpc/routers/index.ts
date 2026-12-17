@@ -1,4 +1,5 @@
 import { adminRouter } from "./admin";
+import { appsRouter } from "./apps";
 import { auditRouter } from "./audit";
 import { chatsRouter } from "./chats";
 import { invitesRouter } from "./invites";
@@ -16,6 +17,7 @@ import { router } from "../trpc";
 
 export const appRouter = router({
   admin: adminRouter,
+  apps: appsRouter,
   workspace: workspaceRouter,
   members: membersRouter,
   roles: rolesRouter,

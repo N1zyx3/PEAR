@@ -22,6 +22,9 @@ export const AuditAction = {
   ChannelOverrideDeleted: "channel.override_deleted",
   ChannelArchived: "channel.archived",
   ChannelRestored: "channel.restored",
+  MiniAppInstalled: "mini_app.installed",
+  MiniAppUpdated: "mini_app.updated",
+  MiniAppUninstalled: "mini_app.uninstalled",
 } as const;
 
 export type AuditActionName = (typeof AuditAction)[keyof typeof AuditAction];
